@@ -1,7 +1,7 @@
 package com.myrent.app.data.rentals
 
 /**
- * Model data Transaksi Sewa ("rentals") dengan Dukungan Multi-Item & Media Sosial Konsumen
+ * Model data Transaksi Sewa ("rentals") dengan Dukungan Durasi, Multi-Item & Media Sosial Konsumen
  */
 data class Rental(
     val id: String = "",
@@ -12,9 +12,10 @@ data class Rental(
     val namaPenyewa: String = "",
     val noWa: String = "",
     val medsosPenyewa: String = "",      // Akun Media Sosial Konsumen (IG / TikTok / FB)
+    val durasi: Int = 1,                 // Durasi sewa (1, 2, atau 3)
     val tanggalMulai: Long = System.currentTimeMillis(),
     val tanggalKembali: Long = System.currentTimeMillis() + (24 * 60 * 60 * 1000),
-    val lamaHari: Int = 1,
+    val lamaHari: Int = 1,               // Min 1 hari kalender untuk kompatibilitas Laporan/Dashboard
     val jumlah: Int = 1,
     val hargaTotal: Long = 0L,
     val dp: Long = 0L,
@@ -72,12 +73,15 @@ data class Rental(
 
     /**
      * Teks rincian barang untuk template pesan WhatsApp
-     * Contoh: "Jas Hitam (1 unit), Sepatu (2 unit)"
+     * Contoh: "Jas Hitam (ukuran M, 1 unit), Sepatu (ukuran 40, 2 unit)"
      */
     fun getSummaryBarangWA(): String {
         val list = getItemsList()
         if (list.isEmpty()) return "${namaBarang} (${jumlah} unit)"
-        return list.joinToString(", ") { "${it.nama} (${it.jumlah} unit)" }
+        return list.joinToString(", ") { item ->
+            val ukStr = if (item.ukuran.isNotEmpty()) "ukuran ${item.ukuran}, " else ""
+            "${item.nama} (${ukStr}${item.jumlah} unit)"
+        }
     }
 
     /**

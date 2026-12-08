@@ -9,6 +9,7 @@ import kotlinx.coroutines.tasks.await
 
 /**
  * Repository pengelola koleksi "items" terisolasi per akun toko (toko/{uid}/items)
+ * Mendukung Backward Compatibility data lama & struktur hargaDurasi, daftarUkuran, serta stok per ukuran
  */
 class ItemRepository(
     private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
@@ -25,6 +26,7 @@ class ItemRepository(
 
     /**
      * Mendapatkan semua daftar items milik akun terisolasi toko/{uid}/items secara realtime via Flow.
+     * Mengkonversi data lama secara otomatis jika belum memiliki field baru.
      */
     fun getItemsFlow(): Flow<List<Item>> = callbackFlow {
         val uid = currentUid
@@ -44,15 +46,50 @@ class ItemRepository(
             val list = snapshot?.documents?.map { doc ->
                 val stok = (doc.getLong("stok") ?: 1L).toInt()
                 val stokTersedia = (doc.getLong("stokTersedia") ?: stok.toLong()).toInt()
+
+                @Suppress("UNCHECKED_CAST")
+                val rawHargaDurasi = doc.get("hargaDurasi") as? Map<String, Map<String, Any>>
+                val hargaDurasiMap = rawHargaDurasi?.mapValues { (_, v) ->
+                    HargaDurasiItem(
+                        saja = (v["saja"] as? Number)?.toLong() ?: 0L,
+                        paket = (v["paket"] as? Number)?.toLong()
+                    )
+                } ?: emptyMap()
+
+                @Suppress("UNCHECKED_CAST")
+                val rawDaftarUkuran = doc.get("daftarUkuran") as? List<String>
+                val ukuranOld = doc.getString("ukuran") ?: ""
+                val daftarUkuranVal = rawDaftarUkuran ?: if (ukuranOld.isNotEmpty()) listOf(ukuranOld) else emptyList()
+
+                val hasHitungStok = doc.contains("hitungStok")
+                val hitungStokVal = if (hasHitungStok) (doc.getBoolean("hitungStok") ?: false) else true // Barang lama = true
+
+                @Suppress("UNCHECKED_CAST")
+                val rawStokUkuran = doc.get("stokUkuran") as? Map<String, Number>
+                val stokUkuranMap = rawStokUkuran?.mapValues { it.value.toInt() }
+                    ?: if (daftarUkuranVal.isNotEmpty()) daftarUkuranVal.associateWith { stok } else mapOf("-" to stok)
+
+                @Suppress("UNCHECKED_CAST")
+                val rawStokTersediaUkuran = doc.get("stokTersediaUkuran") as? Map<String, Number>
+                val stokTersediaUkuranMap = rawStokTersediaUkuran?.mapValues { it.value.toInt() }
+                    ?: if (daftarUkuranVal.isNotEmpty()) daftarUkuranVal.associateWith { stokTersedia } else mapOf("-" to stokTersedia)
+
                 Item(
                     id = doc.id,
                     cabangId = doc.getString("cabangId") ?: "",
                     nama = doc.getString("nama") ?: "",
                     kategori = doc.getString("kategori") ?: "",
-                    ukuran = doc.getString("ukuran") ?: "",
+                    kode = doc.getString("kode") ?: "",
                     hargaSewa = doc.getLong("hargaSewa") ?: 0L,
+                    hargaDurasi = hargaDurasiMap,
+                    adaPaketCelana = doc.getBoolean("adaPaketCelana") ?: false,
+                    ukuran = ukuranOld,
+                    daftarUkuran = daftarUkuranVal,
+                    hitungStok = hitungStokVal,
                     stok = stok,
                     stokTersedia = stokTersedia,
+                    stokUkuran = stokUkuranMap,
+                    stokTersediaUkuran = stokTersediaUkuranMap,
                     fotoBase64 = doc.getString("fotoBase64") ?: "",
                     status = doc.getString("status") ?: "tersedia",
                     catatan = doc.getString("catatan") ?: "",
@@ -69,14 +106,35 @@ class ItemRepository(
         val uid = currentUid
         require(uid.isNotEmpty() && isEmailVerified) { "Pengguna belum login atau email belum diverifikasi" }
 
+        val hargaDurasiMap = item.hargaDurasi.mapValues { (_, v) ->
+            val map = mutableMapOf<String, Any?>("saja" to v.saja)
+            if (v.paket != null) map["paket"] = v.paket
+            map
+        }
+
+        val computedStokTotal = if (item.hitungStok) {
+            if (item.stokUkuran.isNotEmpty()) item.stokUkuran.values.sum() else item.stok
+        } else 999999
+
+        val computedStokTersedia = if (item.hitungStok) {
+            if (item.stokTersediaUkuran.isNotEmpty()) item.stokTersediaUkuran.values.sum() else item.stokTersedia
+        } else 999999
+
         val map = mapOf(
             "cabangId" to item.cabangId,
             "nama" to item.nama,
             "kategori" to item.kategori,
-            "ukuran" to item.ukuran,
+            "kode" to item.kode,
             "hargaSewa" to item.hargaSewa,
-            "stok" to item.stok,
-            "stokTersedia" to item.stok,
+            "hargaDurasi" to hargaDurasiMap,
+            "adaPaketCelana" to item.adaPaketCelana,
+            "ukuran" to item.ukuran,
+            "daftarUkuran" to item.daftarUkuran,
+            "hitungStok" to item.hitungStok,
+            "stok" to computedStokTotal,
+            "stokTersedia" to computedStokTersedia,
+            "stokUkuran" to item.stokUkuran,
+            "stokTersediaUkuran" to item.stokTersediaUkuran,
             "fotoBase64" to item.fotoBase64,
             "status" to item.status,
             "catatan" to item.catatan,
@@ -86,39 +144,47 @@ class ItemRepository(
     }
 
     /**
-     * Memperbarui item katalog dengan kalkulasi stokTersedia yang presisi:
-     * (stokBaru - sedangDisewa) sehingga stok barang yang sedang disewa tidak hilang.
+     * Memperbarui item katalog dengan harga per durasi, daftar ukuran, & stok
      */
     suspend fun updateItem(item: Item): Result<Unit> = runCatching {
         val uid = currentUid
         require(uid.isNotEmpty() && isEmailVerified) { "Pengguna belum login atau email belum diverifikasi" }
 
-        val docRef = getItemCollection(uid).document(item.id)
-        val snapshot = docRef.get().await()
-
-        val newStokTersedia = if (snapshot.exists()) {
-            val oldStok = (snapshot.getLong("stok") ?: item.stok.toLong()).toInt()
-            val oldStokTersedia = (snapshot.getLong("stokTersedia") ?: oldStok.toLong()).toInt()
-            val currentlyRented = (oldStok - oldStokTersedia).coerceAtLeast(0)
-            (item.stok - currentlyRented).coerceIn(0, item.stok)
-        } else {
-            item.stokTersedia
+        val hargaDurasiMap = item.hargaDurasi.mapValues { (_, v) ->
+            val map = mutableMapOf<String, Any?>("saja" to v.saja)
+            if (v.paket != null) map["paket"] = v.paket
+            map
         }
 
-        val statusBaru = if (newStokTersedia == 0) "disewa" else item.status
+        val computedStokTotal = if (item.hitungStok) {
+            if (item.stokUkuran.isNotEmpty()) item.stokUkuran.values.sum() else item.stok
+        } else 999999
+
+        val computedStokTersedia = if (item.hitungStok) {
+            if (item.stokTersediaUkuran.isNotEmpty()) item.stokTersediaUkuran.values.sum() else item.stokTersedia
+        } else 999999
+
+        val statusBaru = if (item.hitungStok && computedStokTersedia == 0) "disewa" else item.status
 
         val map = mapOf(
             "nama" to item.nama,
             "kategori" to item.kategori,
-            "ukuran" to item.ukuran,
+            "kode" to item.kode,
             "hargaSewa" to item.hargaSewa,
-            "stok" to item.stok,
-            "stokTersedia" to newStokTersedia,
+            "hargaDurasi" to hargaDurasiMap,
+            "adaPaketCelana" to item.adaPaketCelana,
+            "ukuran" to item.ukuran,
+            "daftarUkuran" to item.daftarUkuran,
+            "hitungStok" to item.hitungStok,
+            "stok" to computedStokTotal,
+            "stokTersedia" to computedStokTersedia,
+            "stokUkuran" to item.stokUkuran,
+            "stokTersediaUkuran" to item.stokTersediaUkuran,
             "fotoBase64" to item.fotoBase64,
             "status" to statusBaru,
             "catatan" to item.catatan
         )
-        docRef.update(map).await()
+        getItemCollection(uid).document(item.id).update(map).await()
     }
 
     suspend fun hapusItem(id: String): Result<Unit> = runCatching {

@@ -7,7 +7,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.myrent.app.data.auth.AuthRepository
 import com.myrent.app.data.auth.UserDoc
-import com.myrent.app.data.customer.Customer
 import com.myrent.app.data.customer.CustomerRepository
 import com.myrent.app.data.items.Item
 import com.myrent.app.data.items.ItemRepository
@@ -16,15 +15,12 @@ import com.myrent.app.data.rentals.Rental
 import com.myrent.app.data.rentals.RentalItem
 import com.myrent.app.data.rentals.RentalRepository
 import com.myrent.app.data.rentals.mapJenisMetode
-import com.myrent.app.data.settings.DefaultStoreConfig
 import com.myrent.app.data.settings.StoreConfigDoc
 import com.myrent.app.data.settings.StoreConfigRepository
 import com.myrent.app.data.settings.StoreProfileDoc
 import com.myrent.app.data.settings.StoreProfileRepository
-import com.myrent.app.data.settings.TemplateReplacer
 import com.myrent.app.data.settings.WaTemplates
-import com.myrent.app.ui.screens.formatDate
-import com.myrent.app.ui.screens.formatRupiah
+import com.myrent.app.ui.report.GoogleSheetsWebhookHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -38,67 +34,39 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-data class RentalDraftForm(
-    val namaPenyewa: String = "",
-    val noWa: String = "",
-    val medsosPenyewa: String = "",
-    val tglMulaiMs: Long = System.currentTimeMillis(),
-    val tglKembaliMs: Long = System.currentTimeMillis() + 86400000L,
-    val dpText: String = "",
-    val catatan: String = "",
-    val selectedItems: List<Item> = emptyList()
-)
-
 sealed class RentalUiState {
     object Idle : RentalUiState()
     object Loading : RentalUiState()
-    data class Success(val message: String? = null) : RentalUiState()
     data class Error(val message: String) : RentalUiState()
 }
 
 /**
- * ViewModel untuk mengelola Transaksi Sewa Barang, Pembayaran DP & Pelunasan
+ * State Sementara untuk Menyimpan Isian Form Sewa Baru saat Mengubah Pilihan Barang
+ */
+data class DraftRentalForm(
+    val namaPenyewa: String = "",
+    val noWa: String = "",
+    val medsosPenyewa: String = "",
+    val tglMulaiMs: Long = 0L,
+    val tglKembaliMs: Long = 0L,
+    val dpText: String = "",
+    val catatan: String = ""
+)
+
+/**
+ * ViewModel pengelola Transaksi Sewa, Pencarian, Filter Status, Pelunasan, & Otomatisasi Google Sheets
  */
 class RentalViewModel(
     private val rentalRepository: RentalRepository = RentalRepository(),
     private val itemRepository: ItemRepository = ItemRepository(),
     private val customerRepository: CustomerRepository = CustomerRepository(),
     private val authRepository: AuthRepository = AuthRepository(),
-    private val storeConfigRepository: StoreConfigRepository = StoreConfigRepository(),
-    private val storeProfileRepository: StoreProfileRepository = StoreProfileRepository()
+    private val storeProfileRepository: StoreProfileRepository = StoreProfileRepository(),
+    private val storeConfigRepository: StoreConfigRepository = StoreConfigRepository()
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<RentalUiState>(RentalUiState.Idle)
     val uiState: StateFlow<RentalUiState> = _uiState.asStateFlow()
-
-    private val _draftForm = MutableStateFlow(RentalDraftForm())
-    val draftForm: StateFlow<RentalDraftForm> = _draftForm.asStateFlow()
-
-    fun updateDraftForm(
-        namaPenyewa: String = _draftForm.value.namaPenyewa,
-        noWa: String = _draftForm.value.noWa,
-        medsosPenyewa: String = _draftForm.value.medsosPenyewa,
-        tglMulaiMs: Long = _draftForm.value.tglMulaiMs,
-        tglKembaliMs: Long = _draftForm.value.tglKembaliMs,
-        dpText: String = _draftForm.value.dpText,
-        catatan: String = _draftForm.value.catatan,
-        selectedItems: List<Item> = _draftForm.value.selectedItems
-    ) {
-        _draftForm.value = RentalDraftForm(
-            namaPenyewa = namaPenyewa,
-            noWa = noWa,
-            medsosPenyewa = medsosPenyewa,
-            tglMulaiMs = tglMulaiMs,
-            tglKembaliMs = tglKembaliMs,
-            dpText = dpText,
-            catatan = catatan,
-            selectedItems = selectedItems
-        )
-    }
-
-    fun clearDraftForm() {
-        _draftForm.value = RentalDraftForm()
-    }
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -108,28 +76,27 @@ class RentalViewModel(
 
     private val _allRentals = MutableStateFlow<List<Rental>>(emptyList())
 
-    val userDocState: StateFlow<UserDoc> = authRepository.getUserProfileFlow()
-        .stateIn(viewModelScope, SharingStarted.Lazily, UserDoc())
-
-    val storeConfig: StateFlow<StoreConfigDoc> = storeConfigRepository.getStoreConfigFlow()
-        .stateIn(viewModelScope, SharingStarted.Lazily, StoreConfigDoc())
-
-    val customerList: StateFlow<List<Customer>> = customerRepository.getCustomersFlow()
+    val customerList = customerRepository.getCustomersFlow()
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
-    // Dipulihkan dari versi git: Daftar barang berstatus tersedia untuk formulir sewa baru
+    private val _userDocState = MutableStateFlow(UserDoc())
+    val userDocState: StateFlow<UserDoc> = _userDocState.asStateFlow()
+
+    private val _draftForm = MutableStateFlow(DraftRentalForm())
+    val draftForm: StateFlow<DraftRentalForm> = _draftForm.asStateFlow()
+
     val availableItems: StateFlow<List<Item>> = itemRepository.getItemsFlow()
         .map { items -> items.filter { it.stokTersedia > 0 && it.status != "perbaikan" } }
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
-    // Dipulihkan dari versi git: Logika filter daftar sewa asli
     val filteredRentals: StateFlow<List<Rental>> = combine(_allRentals, _searchQuery, _selectedFilter) { rentals, query, filter ->
         val q = query.trim().lowercase()
         rentals.filter { r ->
             val matchQuery = q.isEmpty() || r.namaPenyewa.lowercase().contains(q) || r.noWa.contains(q) || r.namaBarang.lowercase().contains(q)
             val matchFilter = when (filter) {
+                "Dipesan" -> r.status == "dipesan"
                 "Berjalan" -> r.status == "berjalan"
-                "Hampir Jatuh Tempo" -> r.status == "berjalan" && isSameDay(r.tanggalKembali, System.currentTimeMillis())
+                "Hampir Jatuh Tempo" -> (r.status == "berjalan" || r.status == "dipesan") && isSameDay(r.tanggalKembali, System.currentTimeMillis())
                 "Terlambat" -> r.status == "terlambat"
                 "Selesai" -> r.status == "selesai"
                 else -> true
@@ -140,6 +107,15 @@ class RentalViewModel(
 
     init {
         loadRentals()
+        loadUserProfile()
+    }
+
+    private fun loadUserProfile() {
+        viewModelScope.launch {
+            authRepository.getUserProfileFlow().collect { doc ->
+                _userDocState.value = doc
+            }
+        }
     }
 
     private fun loadRentals() {
@@ -158,15 +134,51 @@ class RentalViewModel(
         _selectedFilter.value = filter
     }
 
+    fun updateDraftForm(
+        namaPenyewa: String,
+        noWa: String,
+        medsosPenyewa: String,
+        tglMulaiMs: Long,
+        tglKembaliMs: Long,
+        dpText: String,
+        catatan: String
+    ) {
+        _draftForm.value = DraftRentalForm(
+            namaPenyewa = namaPenyewa,
+            noWa = noWa,
+            medsosPenyewa = medsosPenyewa,
+            tglMulaiMs = tglMulaiMs,
+            tglKembaliMs = tglKembaliMs,
+            dpText = dpText,
+            catatan = catatan
+        )
+    }
+
+    fun clearDraftForm() {
+        _draftForm.value = DraftRentalForm()
+    }
+
+    private fun triggerWebhookIfAvailable(rental: Rental) {
+        viewModelScope.launch {
+            val userToko = _userDocState.value.namaToko.ifEmpty { "Jass Armeck" }
+            GoogleSheetsWebhookHelper.postRentalToGoogleSheets(
+                webhookUrl = GoogleSheetsWebhookHelper.DEFAULT_WEBHOOK,
+                rental = rental,
+                namaToko = userToko
+            )
+        }
+    }
+
     /**
      * Menyimpan transaksi sewa baru dan memproses catatan pembayaran DP pertama.
-     * Prefix invoice dikembalikan ke "INV-"
      */
     fun prosesPembayaranDanSimpanSewa(
         selectedItem: Item?,
         namaPenyewa: String,
         noWa: String,
         medsosPenyewa: String = "",
+        durasi: Int = 1,
+        statusSewa: String = "berjalan",
         tanggalMulai: Long,
         tanggalKembali: Long,
         lamaHari: Int,
@@ -188,10 +200,6 @@ class RentalViewModel(
         }
         if (noWa.trim().isEmpty()) {
             _uiState.value = RentalUiState.Error("Nomor WA penyewa wajib diisi.")
-            return
-        }
-        if (medsosPenyewa.trim().isEmpty()) {
-            _uiState.value = RentalUiState.Error("Media sosial konsumen (IG/TikTok/FB) wajib diisi.")
             return
         }
         if (dp < 0L) {
@@ -238,6 +246,7 @@ class RentalViewModel(
                 namaPenyewa = namaPenyewa.trim(),
                 noWa = noWa.trim(),
                 medsosPenyewa = medsosPenyewa.trim(),
+                durasi = durasi,
                 tanggalMulai = tanggalMulai,
                 tanggalKembali = tanggalKembali,
                 lamaHari = lamaHari,
@@ -246,7 +255,7 @@ class RentalViewModel(
                 dp = dp,
                 sisaBayar = sisaAmount,
                 statusPembayaran = statusBayar,
-                status = "berjalan",
+                status = statusSewa,
                 dibuatOleh = authRepository.currentUser?.uid ?: "",
                 dibuatPada = now,
                 catatan = catatan.trim(),
@@ -258,6 +267,7 @@ class RentalViewModel(
             val result = rentalRepository.tambahSewa(rentalToCreate, firstItemId)
             result.onSuccess { savedRental ->
                 _uiState.value = RentalUiState.Idle
+                triggerWebhookIfAvailable(savedRental)
                 onSuccess(savedRental)
             }.onFailure { e ->
                 _uiState.value = RentalUiState.Error(e.message ?: "Gagal menyimpan transaksi sewa.")
@@ -265,9 +275,6 @@ class RentalViewModel(
         }
     }
 
-    /**
-     * Memproses pelunasan sisa pembayaran tanpa menimpa nilai DP awal
-     */
     fun lunasiPembayaran(
         rental: Rental,
         metodePembayaran: String,
@@ -309,6 +316,7 @@ class RentalViewModel(
             val result = rentalRepository.updateSewa(updatedRental)
             result.onSuccess {
                 _uiState.value = RentalUiState.Idle
+                triggerWebhookIfAvailable(updatedRental)
                 onSuccess(updatedRental)
             }.onFailure {
                 _uiState.value = RentalUiState.Error("Gagal memproses pelunasan pembayaran.")
@@ -322,9 +330,24 @@ class RentalViewModel(
             val res = rentalRepository.tandaiDikembalikan(rental)
             res.onSuccess {
                 _uiState.value = RentalUiState.Idle
+                triggerWebhookIfAvailable(rental.copy(status = "selesai"))
                 onSuccess()
             }.onFailure {
                 _uiState.value = RentalUiState.Error("Gagal memperbarui status sewa.")
+            }
+        }
+    }
+
+    fun mulaiSewa(rental: Rental, onSuccess: () -> Unit) {
+        viewModelScope.launch {
+            _uiState.value = RentalUiState.Loading
+            val res = rentalRepository.mulaiSewa(rental)
+            res.onSuccess {
+                _uiState.value = RentalUiState.Idle
+                triggerWebhookIfAvailable(rental.copy(status = "berjalan"))
+                onSuccess()
+            }.onFailure {
+                _uiState.value = RentalUiState.Error("Gagal memperbarui status menjadi Berjalan.")
             }
         }
     }
@@ -346,10 +369,6 @@ class RentalViewModel(
     ) {
         if (namaPenyewa.trim().isEmpty() || noWa.trim().isEmpty()) {
             _uiState.value = RentalUiState.Error("Nama dan Nomor WA penyewa wajib diisi.")
-            return
-        }
-        if (medsosPenyewa.trim().isEmpty()) {
-            _uiState.value = RentalUiState.Error("Media sosial konsumen (IG/TikTok/FB) wajib diisi.")
             return
         }
         if (dp < 0L) {
@@ -378,13 +397,14 @@ class RentalViewModel(
                 dp = dp,
                 sisaBayar = sisa,
                 statusPembayaran = statusBayar,
-                metodePembayaran = metodePembayaran,
-                catatan = catatan.trim()
+                catatan = catatan.trim(),
+                metodePembayaran = metodePembayaran
             )
 
             val result = rentalRepository.updateSewa(updated)
             result.onSuccess {
                 _uiState.value = RentalUiState.Idle
+                triggerWebhookIfAvailable(updated)
                 onSuccess()
             }.onFailure {
                 _uiState.value = RentalUiState.Error("Gagal memperbarui transaksi sewa.")
@@ -395,30 +415,12 @@ class RentalViewModel(
     fun hapusSewa(rental: Rental, onSuccess: () -> Unit) {
         viewModelScope.launch {
             _uiState.value = RentalUiState.Loading
-            val result = rentalRepository.hapusSewa(rental)
-            result.onSuccess {
+            val res = rentalRepository.hapusSewa(rental)
+            res.onSuccess {
                 _uiState.value = RentalUiState.Idle
                 onSuccess()
             }.onFailure {
                 _uiState.value = RentalUiState.Error("Gagal menghapus transaksi sewa.")
-            }
-        }
-    }
-
-    /**
-     * Dipulihkan dari git: Buka obrolan WhatsApp biasa ke nomor penyewa
-     */
-    fun kirimWhatsApp(context: Context, rental: Rental) {
-        viewModelScope.launch {
-            var formattedNo = rental.noWa.replace("[^0-9]".toRegex(), "")
-            if (formattedNo.startsWith("0")) {
-                formattedNo = "62" + formattedNo.substring(1)
-            }
-            try {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$formattedNo"))
-                context.startActivity(intent)
-            } catch (e: Exception) {
-                _uiState.value = RentalUiState.Error("Gagal membuka WhatsApp. Pastikan WhatsApp terpasang.")
             }
         }
     }
@@ -439,7 +441,7 @@ class RentalViewModel(
 
             val tokoNama = storeProfileDoc.nama.ifEmpty { userDoc.namaToko.ifEmpty { "MYRENT STORE" } }
             val telpStr = storeProfileDoc.noTelp.ifEmpty { userDoc.noWaToko }
-            val jamBatas = storeProfileDoc.jamMaksimalPengembalian.ifEmpty { "18.30" }
+            val jamBatas = storeProfileDoc.jamMaksimalPengembalian.ifEmpty { "19.00" }
 
             val pesan = WaTemplates.buildNotaMessage(
                 rental = rental,
@@ -466,10 +468,10 @@ class RentalViewModel(
         _uiState.value = RentalUiState.Idle
     }
 
-    private fun isSameDay(ts1: Long, ts2: Long): Boolean {
-        val cal1 = Calendar.getInstance().apply { timeInMillis = ts1 }
-        val cal2 = Calendar.getInstance().apply { timeInMillis = ts2 }
-        return cal1.get(Calendar.YEAR) == cal2.get(Calendar.YEAR) &&
-                cal1.get(Calendar.DAY_OF_YEAR) == cal2.get(Calendar.DAY_OF_YEAR)
+    private fun isSameDay(ms1: Long, ms2: Long): Boolean {
+        val c1 = Calendar.getInstance().apply { timeInMillis = ms1 }
+        val c2 = Calendar.getInstance().apply { timeInMillis = ms2 }
+        return c1.get(Calendar.YEAR) == c2.get(Calendar.YEAR) &&
+                c1.get(Calendar.DAY_OF_YEAR) == c2.get(Calendar.DAY_OF_YEAR)
     }
 }

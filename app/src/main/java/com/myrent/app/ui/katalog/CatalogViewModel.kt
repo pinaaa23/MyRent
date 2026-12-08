@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.myrent.app.data.foto.FotoRepository
+import com.myrent.app.data.items.HargaDurasiItem
 import com.myrent.app.data.items.Item
 import com.myrent.app.data.items.ItemRepository
 import com.myrent.app.data.kategori.Kategori
@@ -25,7 +26,7 @@ sealed class CatalogUiState {
 }
 
 /**
- * ViewModel untuk mengelola data Katalog, Stok Barang, Kategori Inline, dan formulir Tambah/Edit barang
+ * ViewModel untuk mengelola data Katalog, Stok Barang, Paket Harga Durasi, & Formulir Tambah/Edit Barang
  */
 class CatalogViewModel(
     private val itemRepository: ItemRepository = ItemRepository(),
@@ -87,17 +88,24 @@ class CatalogViewModel(
         }
     }
 
+    /**
+     * Menyimpan barang sewa baru atau memperbarui barang sewa yang ada
+     */
     fun simpanItem(
         id: String = "",
         nama: String,
         kategori: String,
-        ukuran: String,
-        stok: Int,
-        hargaSewa: Long,
-        fotoBase64Existing: String,
-        newPhotoUri: Uri?,
-        status: String,
-        catatan: String,
+        kode: String = "",
+        hargaDurasi: Map<String, HargaDurasiItem> = emptyMap(),
+        adaPaketCelana: Boolean = false,
+        daftarUkuran: List<String> = emptyList(),
+        hitungStok: Boolean = false,
+        stokUkuran: Map<String, Int> = emptyMap(),
+        hargaSewaLegacy: Long = 0L,
+        fotoBase64Existing: String = "",
+        newPhotoUri: Uri? = null,
+        status: String = "tersedia",
+        catatan: String = "",
         context: Context,
         onSuccess: () -> Unit
     ) {
@@ -109,23 +117,30 @@ class CatalogViewModel(
             _uiState.value = CatalogUiState.Error("Kategori barang wajib dipilih.")
             return
         }
-        if (stok <= 0) {
-            _uiState.value = CatalogUiState.Error("Jumlah stok minimal 1.")
-            return
-        }
-        if (hargaSewa <= 0) {
-            _uiState.value = CatalogUiState.Error("Harga sewa harus lebih dari 0.")
+
+        val totalStokFromMap = if (stokUkuran.isNotEmpty()) stokUkuran.values.sum() else 0
+        if (hitungStok && totalStokFromMap <= 0) {
+            _uiState.value = CatalogUiState.Error("Jumlah stok minimal 1 jika hitung stok aktif.")
             return
         }
 
         viewModelScope.launch {
             _uiState.value = CatalogUiState.Loading
 
-            // Mengompres foto jika pengguna memilih foto baru
             val finalBase64 = if (newPhotoUri != null) {
                 fotoRepository.compressUriToBase64(context, newPhotoUri) ?: fotoBase64Existing
             } else {
                 fotoBase64Existing
+            }
+
+            val fallbackHarga = hargaDurasi["1"]?.saja ?: hargaSewaLegacy
+
+            val finalKode = if (kode.trim().isNotEmpty()) {
+                kode.trim().uppercase()
+            } else if (id.isEmpty()) {
+                Item.generateAutoCode(kategori, _allItems.value.map { it.kode })
+            } else {
+                ""
             }
 
             val itemToSave = Item(
@@ -133,10 +148,17 @@ class CatalogViewModel(
                 cabangId = "",
                 nama = nama.trim(),
                 kategori = kategori.trim(),
-                ukuran = ukuran.trim(),
-                hargaSewa = hargaSewa,
-                stok = stok,
-                stokTersedia = if (id.isEmpty()) stok else stok,
+                kode = finalKode,
+                hargaSewa = fallbackHarga,
+                hargaDurasi = hargaDurasi,
+                adaPaketCelana = adaPaketCelana,
+                ukuran = daftarUkuran.joinToString(", "),
+                daftarUkuran = daftarUkuran,
+                hitungStok = hitungStok,
+                stok = if (hitungStok) totalStokFromMap else 999999,
+                stokTersedia = if (hitungStok) totalStokFromMap else 999999,
+                stokUkuran = stokUkuran,
+                stokTersediaUkuran = stokUkuran,
                 fotoBase64 = finalBase64,
                 status = status,
                 catatan = catatan.trim(),

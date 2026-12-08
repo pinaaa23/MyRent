@@ -29,6 +29,7 @@ object TemplateReplacer {
         "nama_toko", "toko",
         "telp_toko", "telp",
         "alamat_toko", "alamat",
+        "jam_batas", "jam_maksimal", "jamBatas",
         "total", "dp", "pelunasan", "sisa", "invoice", "nota", "catatan"
     )
 
@@ -47,6 +48,7 @@ object TemplateReplacer {
         tanggalSewa: String = "",
         telpToko: String = "",
         alamatToko: String = "",
+        jamBatas: String = "19.00",
         jumlahPelunasan: Long = 0L,
         pelunasanMetode: String = "",
         pelunasanTanggalStr: String = ""
@@ -56,6 +58,7 @@ object TemplateReplacer {
         val namaVal = nama
         val tglKembaliVal = tanggal
         val tglSewaVal = tanggalSewa.ifEmpty { tglKembaliVal }
+        val jamVal = jamBatas.ifEmpty { "19.00" }
 
         val pelunasanLine = if (jumlahPelunasan > 0L) {
             val met = pelunasanMetode.ifEmpty { "Tidak diketahui" }.lowercase()
@@ -63,7 +66,22 @@ object TemplateReplacer {
             "Pelunasan ($met)$tglStr: ${formatRupiah(jumlahPelunasan)}"
         } else ""
 
-        var result = template
+        var processedTemplate = template
+        if (!processedTemplate.contains("{jam_batas}") && !processedTemplate.contains("{jamBatas}") && !processedTemplate.contains("{jam_maksimal}")) {
+            if (processedTemplate.contains("dijadwalkan dikembalikan", ignoreCase = true) || processedTemplate.contains("jadwal pengembalian", ignoreCase = true)) {
+                if (processedTemplate.contains("Terima kasih", ignoreCase = true)) {
+                    val idx = processedTemplate.indexOf("Terima kasih", ignoreCase = true)
+                    val prefix = processedTemplate.substring(0, idx).trimEnd()
+                    val suffix = processedTemplate.substring(idx)
+                    val periodCheck = if (prefix.endsWith(".")) "" else "."
+                    processedTemplate = "$prefix$periodCheck Maksimal pengembalian pada pukul {jam_batas} WIB.\n\n$suffix"
+                } else {
+                    processedTemplate = "$processedTemplate Maksimal pengembalian pada pukul {jam_batas} WIB."
+                }
+            }
+        }
+
+        var result = processedTemplate
             .replace("{nama_penyewa}", namaVal)
             .replace("{nama}", namaVal)
             .replace("{barang}", barang)
@@ -78,6 +96,9 @@ object TemplateReplacer {
             .replace("{telp}", telpToko)
             .replace("{alamat_toko}", alamatToko)
             .replace("{alamat}", alamatToko)
+            .replace("{jam_batas}", jamVal)
+            .replace("{jam_maksimal}", jamVal)
+            .replace("{jamBatas}", jamVal)
             .replace("{total}", total)
             .replace("{dp}", dp)
             .replace("{pelunasan}", pelunasanLine)
@@ -121,34 +142,34 @@ object TemplateReplacer {
  */
 object DefaultStoreConfig {
     const val NOTA_JUDUL_DEFAULT = "NOTA"
-    const val NOTA_HEADER_DEFAULT = "" // Default header harus kosong
-    const val NOTA_FOOTER_DEFAULT = "* Mohon tunjukkan nota ini saat pengembalian barang.\nTerima kasih telah menyewa alat di MyRent."
+    const val NOTA_HEADER_DEFAULT = ""
+    const val NOTA_FOOTER_DEFAULT = "* Mohon tunjukkan nota ini saat pengembalian barang. Maksimal pengembalian pukul {jam_batas} WIB.\nTerima kasih telah menyewa di {nama_toko}."
 
     val TEMPLATE_NOTA_DEFAULT = """
-        *NOTA TRANSAKSI SEWA - {nama_toko}*
-        {alamat_toko}
-        Telp/WA: {telp_toko}
-        ------------------------------------
-        *No. Nota*    : {invoice}
-        *Pelanggan*   : {nama_penyewa}
+*NOTA TRANSAKSI SEWA - {nama_toko}*
+------------------------------------
+*No. Nota*    : {invoice}
+*Waktu*       : {tanggal_sewa}
+*Pelanggan*   : {nama_penyewa} ({telp_toko})
 
-        *RINCIAN SEWA*:
-        • Barang      : {barang}
-        • Periode     : {tanggal_kembali}
-        • Total Biaya : {total}
-        • Uang Muka   : {dp}
-        • {pelunasan}
-        • Sisa Bayar  : {sisa}
-        • Jaminan/Note: {catatan}
+*RINCIAN SEWA*:
+• Barang      : {barang}
+• Periode     : {tanggal_kembali}
+• Total Biaya : {total}
+• Uang Muka   : {dp}
+• {pelunasan}
+• Sisa Bayar  : {sisa}
+• Jaminan/Note: {catatan}
 
-        ------------------------------------
-        *Catatan*: Mohon tunjukkan nota / pesan ini saat melakukan pengembalian barang.
-        Terima kasih telah menyewa alat di MyRent!
+------------------------------------
+*Catatan*: Mohon tunjukkan nota / pesan ini saat melakukan pengembalian barang. Maksimal pengembalian pukul {jam_batas} WIB.
+
+Terima kasih telah menyewa di {nama_toko}!
     """.trimIndent()
 
-    val TEMPLATE_H1_DEFAULT = "Halo {nama_penyewa}, kami dari toko {nama_toko} mengingatkan bahwa {barang} dijadwalkan dikembalikan besok, {tanggal_kembali}. Terima kasih."
+    val TEMPLATE_H1_DEFAULT = "Halo {nama_penyewa}, kami dari toko {nama_toko} mengingatkan bahwa {barang} dijadwalkan dikembalikan besok, {tanggal_kembali}. Maksimal pengembalian pada pukul {jam_batas} WIB. Terima kasih."
 
-    val TEMPLATE_H_DEFAULT = "Halo {nama_penyewa}, hari ini jadwal pengembalian {barang}. Mohon dikembalikan hari ini ya. Terima kasih."
+    val TEMPLATE_H_DEFAULT = "Halo {nama_penyewa}, hari ini jadwal pengembalian {barang}. Maksimal pengembalian pada pukul {jam_batas} WIB. Mohon dikembalikan hari ini ya. Terima kasih."
 
-    val TEMPLATE_TELAT_DEFAULT = "Halo {nama_penyewa}, kami dari toko {nama_toko} mengingatkan bahwa {barang} yang disewa telah melewati tanggal pengembalian ({tanggal_kembali}) selama {hari_telat} hari. Mohon segera mengembalikan barang tersebut. Terima kasih."
+    val TEMPLATE_TELAT_DEFAULT = "Halo {nama_penyewa}, kami dari toko {nama_toko} mengingatkan bahwa {barang} yang disewa seharusnya dikembalikan pada {tanggal_kembali} (terlambat {hari_telat} hari). Mohon segera dikembalikan. Terima kasih."
 }

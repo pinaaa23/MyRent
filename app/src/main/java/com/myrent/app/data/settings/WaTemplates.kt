@@ -6,7 +6,7 @@ import com.myrent.app.ui.screens.formatRupiah
 
 /**
  * Pengelola Terpusat Template Pesan WhatsApp Follow-Up Pengingat Pengembalian & Nota Transaksi
- * Mendukung pembacaan Kustom Template dari Firestore (StoreConfigDoc)
+ * Mendukung Rincian Barang Lengkap (Variasi Paket, Ukuran, Kode) & Nama Durasi
  */
 object WaTemplates {
 
@@ -26,7 +26,7 @@ object WaTemplates {
         val tokoVal = namaToko.ifEmpty { "MyRent Store" }
         val barangVal = rental.getSummaryBarangWA()
         val tglKembaliStr = formatDate(rental.tanggalKembali)
-        val jamBatasVal = jamBatas.ifEmpty { "18.30" }
+        val jamBatasVal = jamBatas.ifEmpty { "19.00" }
 
         // Jika pengguna sudah mengedit kustom template di Pengaturan, gunakan kustom template tersebut!
         if (customTemplate.trim().isNotEmpty()) {
@@ -41,33 +41,33 @@ object WaTemplates {
                 invoice = rental.invoiceId,
                 toko = tokoVal,
                 telat = overdueDays.toString(),
+                jamBatas = jamBatasVal,
                 catatan = rental.catatan
-            ).replace("{jamBatas}", jamBatasVal)
+            )
         }
 
         // Default Template jika belum pernah diedit
         val body = when (type) {
             "H-1" -> {
-                "Halo $namaVal, kami dari $tokoVal mengingatkan bahwa $barangVal dijadwalkan dikembalikan besok, $tglKembaliStr. Maksimal pengembalian pada pukul $jamBatasVal WIB."
+                "Halo $namaVal, kami dari toko $tokoVal mengingatkan bahwa $barangVal dijadwalkan dikembalikan besok, $tglKembaliStr. Maksimal pengembalian pada pukul $jamBatasVal WIB. Terima kasih."
             }
             "Hari H" -> {
-                "Halo $namaVal, kami dari $tokoVal mengingatkan bahwa $barangVal dijadwalkan dikembalikan hari ini, $tglKembaliStr. Maksimal pengembalian pada pukul $jamBatasVal WIB."
+                "Halo $namaVal, hari ini jadwal pengembalian $barangVal. Maksimal pengembalian pada pukul $jamBatasVal WIB. Mohon dikembalikan hari ini ya. Terima kasih."
             }
             else -> { // "TELAT"
-                "Halo $namaVal, kami dari $tokoVal mengingatkan bahwa $barangVal seharusnya dikembalikan pada $tglKembaliStr (terlambat $overdueDays hari). Mohon segera dikembalikan."
+                "Halo $namaVal, kami dari toko $tokoVal mengingatkan bahwa $barangVal yang disewa seharusnya dikembalikan pada $tglKembaliStr (terlambat $overdueDays hari). Mohon segera dikembalikan. Terima kasih."
             }
         }
 
         val sisaRow = if (rental.sisaBayar > 0L) {
-            "\nSisa pembayaran: ${formatRupiah(rental.sisaBayar)}\n"
-        } else "\n"
+            "\nSisa pembayaran: ${formatRupiah(rental.sisaBayar)}"
+        } else ""
 
-        return "$body$sisaRow\nTerima kasih."
+        return "$body$sisaRow"
     }
 
     /**
-     * Membentuk pesan Nota Transaksi WA (Bukti Transaksi)
-     * Jika `customTemplate` tidak kosong, menggunakan kustom template editan pengguna dari Firestore.
+     * Membentuk pesan Nota Transaksi WA (Bukti Transaksi) dengan Rincian Nama Barang Lengkap & Durasi
      */
     fun buildNotaMessage(
         rental: Rental,
@@ -82,18 +82,20 @@ object WaTemplates {
         val tglMulaiStr = formatDate(rental.tanggalMulai)
         val tglKembaliStr = formatDate(rental.tanggalKembali)
         val waktuStr = formatDate(rental.dibuatPada)
-        val jamBatasVal = jamBatas.ifEmpty { "18.30" }
+        val jamBatasVal = jamBatas.ifEmpty { "19.00" }
 
         val itemsList = rental.getItemsList()
         val barangLines = if (itemsList.size <= 1) {
-            rental.getSummaryBarangWA()
+            itemsList.firstOrNull()?.getFormattedItemLine() ?: rental.getSummaryBarangWA()
         } else {
             val sb = StringBuilder("\n")
             itemsList.forEach { item ->
-                sb.append("   - ${item.nama} (${item.jumlah} unit)\n")
+                sb.append("   - ${item.getFormattedItemLine()}\n")
             }
             sb.toString().trimEnd()
         }
+
+        val periodeText = "$tglMulaiStr s/d $tglKembaliStr (Durasi ${rental.durasi})"
 
         val dpStr = formatRupiah(rental.dp)
         val pelunasanRow = if (rental.jumlahPelunasan > 0L) {
@@ -112,7 +114,7 @@ object WaTemplates {
                 template = customTemplate,
                 nama = rental.namaPenyewa,
                 barang = barangLines,
-                tanggal = "$tglMulaiStr s/d $tglKembaliStr (${rental.lamaHari} Hari)",
+                tanggal = periodeText,
                 total = formatRupiah(rental.hargaTotal),
                 dp = dpStr,
                 sisa = sisaStr,
@@ -120,11 +122,11 @@ object WaTemplates {
                 toko = tokoName,
                 catatan = catatanVal,
                 telpToko = noWaToko,
+                jamBatas = jamBatasVal,
                 jumlahPelunasan = rental.jumlahPelunasan,
                 pelunasanMetode = rental.metodePembayaran,
                 pelunasanTanggalStr = if (rental.pelunasanPada != null) formatDate(rental.pelunasanPada) else ""
-            ).replace("{jamBatas}", jamBatasVal)
-                .replace("{NAMA_TOKO}", tokoUpper)
+            )
         }
 
         // Default Template jika belum pernah diedit
@@ -137,7 +139,7 @@ object WaTemplates {
 
 *RINCIAN SEWA*:
 • Barang      : $barangLines
-• Periode     : $tglMulaiStr s/d $tglKembaliStr (${rental.lamaHari} Hari)
+• Periode     : $periodeText
 • Total Biaya : ${formatRupiah(rental.hargaTotal)}
 • Uang Muka   : $dpStr
 ${pelunasanRow}• Sisa Bayar  : $sisaStr

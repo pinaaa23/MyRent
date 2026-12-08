@@ -1,6 +1,7 @@
 package com.myrent.app.ui.screens
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -121,7 +122,11 @@ fun SettingsScreen(
             coroutineScope.launch {
                 val compressed = fotoRepo.compressUriToBase64(context, uri)
                 if (compressed != null) {
-                    settingsViewModel.saveQrisImage(context, compressed) {}
+                    settingsViewModel.saveQrisImage(context, compressed) {
+                        Toast.makeText(context, "Barcode QRIS toko berhasil disimpan", Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    Toast.makeText(context, "Gagal memproses gambar QRIS", Toast.LENGTH_SHORT).show()
                 }
             }
         }

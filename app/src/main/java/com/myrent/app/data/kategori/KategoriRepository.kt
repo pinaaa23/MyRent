@@ -1,6 +1,7 @@
 package com.myrent.app.data.kategori
 
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -20,8 +21,10 @@ class KategoriRepository(
     private val isEmailVerified: Boolean
         get() = auth.currentUser?.isEmailVerified == true
 
-    private fun getKategoriCollection(uid: String = currentUid) =
-        firestore.collection("toko").document(uid.ifEmpty { "global" }).collection("kategori")
+    private fun getKategoriCollection(uid: String = currentUid): CollectionReference {
+        require(uid.isNotEmpty()) { "UID tidak boleh kosong." }
+        return firestore.collection("toko").document(uid).collection("kategori")
+    }
 
     private suspend fun refreshTokenIfNeeded() {
         val user = auth.currentUser ?: return

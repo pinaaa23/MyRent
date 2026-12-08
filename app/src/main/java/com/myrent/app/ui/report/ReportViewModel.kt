@@ -8,8 +8,11 @@ import com.myrent.app.data.auth.AuthRepository
 import com.myrent.app.data.auth.UserDoc
 import com.myrent.app.data.items.Item
 import com.myrent.app.data.items.ItemRepository
+import com.myrent.app.data.rentals.DurationHelper
 import com.myrent.app.data.rentals.Rental
 import com.myrent.app.data.rentals.RentalRepository
+import com.myrent.app.ui.screens.formatDate
+import java.util.Calendar
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -237,7 +240,7 @@ class ReportViewModel(
         val diterimaNonTunai = allPaymentsInPeriod.filter { it.jenisMetode == "NON_TUNAI" }.sumOf { it.jumlah }
         val totalDiterima = allPaymentsInPeriod.sumOf { it.jumlah }
 
-        ReportExporter.generateAndSaveToDownloads(
+        ReportExporter.exportLaporanPeriodeIni(
             context = context,
             namaToko = storeName,
             periodType = periodType,
@@ -249,6 +252,117 @@ class ReportViewModel(
             sudahDiterimaNonTunai = diterimaNonTunai,
             belumDibayar = belumDibayar,
             rentals = rentalsInPeriod.sortedByDescending { it.dibuatPada }
+        )
+    }
+
+    /**
+     * Mengekspor laporan harian untuk Hari Kemarin
+     */
+    fun exportReportForYesterday(context: Context) {
+        val storeName = userDocState.value.namaToko.ifEmpty { "MYRENT STORE" }
+        val range = ReportPeriodHelper.calculatePeriodRange(PeriodType.HARI, -1)
+
+        val rentalsInPeriod = allRawRentals.filter { it.dibuatPada in range.startMs..range.endMs }
+
+        if (rentalsInPeriod.isEmpty()) {
+            Toast.makeText(context, "Tidak ada data transaksi pada periode ${range.displayText} (Kemarin) untuk diexport.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val omzetKotor = rentalsInPeriod.sumOf { it.hargaTotal }
+        val belumDibayar = rentalsInPeriod.sumOf { it.sisaBayar }
+        val totalTransaksi = rentalsInPeriod.size
+
+        val allPaymentsInPeriod = allRawRentals.flatMap { it.getAllPaymentRecords() }
+            .filter { it.tanggal in range.startMs..range.endMs }
+
+        val diterimaTunai = allPaymentsInPeriod.filter { it.jenisMetode == "TUNAI" }.sumOf { it.jumlah }
+        val diterimaNonTunai = allPaymentsInPeriod.filter { it.jenisMetode == "NON_TUNAI" }.sumOf { it.jumlah }
+        val totalDiterima = allPaymentsInPeriod.sumOf { it.jumlah }
+
+        ReportExporter.exportLaporanPeriodeIni(
+            context = context,
+            namaToko = storeName,
+            periodType = PeriodType.HARI,
+            periodRangeText = range.displayText,
+            omzetKotor = omzetKotor,
+            totalTransaksi = totalTransaksi,
+            sudahDiterima = totalDiterima,
+            sudahDiterimaTunai = diterimaTunai,
+            sudahDiterimaNonTunai = diterimaNonTunai,
+            belumDibayar = belumDibayar,
+            rentals = rentalsInPeriod.sortedByDescending { it.dibuatPada }
+        )
+    }
+
+    /**
+     * Mengekspor laporan harian untuk Tanggal Kustom pilihan dari Kalender
+     */
+    fun exportReportForCustomDate(context: Context, customDateMs: Long) {
+        val storeName = userDocState.value.namaToko.ifEmpty { "MYRENT STORE" }
+
+        val calStart = Calendar.getInstance(DurationHelper.JAKARTA_TIME_ZONE).apply {
+            timeInMillis = customDateMs
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val startMs = calStart.timeInMillis
+
+        val calEnd = Calendar.getInstance(DurationHelper.JAKARTA_TIME_ZONE).apply {
+            timeInMillis = customDateMs
+            set(Calendar.HOUR_OF_DAY, 23)
+            set(Calendar.MINUTE, 59)
+            set(Calendar.SECOND, 59)
+            set(Calendar.MILLISECOND, 999)
+        }
+        val endMs = calEnd.timeInMillis
+
+        val dateStr = formatDate(startMs)
+
+        val rentalsInPeriod = allRawRentals.filter { it.dibuatPada in startMs..endMs }
+
+        if (rentalsInPeriod.isEmpty()) {
+            Toast.makeText(context, "Tidak ada data transaksi pada tanggal $dateStr untuk diexport.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val omzetKotor = rentalsInPeriod.sumOf { it.hargaTotal }
+        val belumDibayar = rentalsInPeriod.sumOf { it.sisaBayar }
+        val totalTransaksi = rentalsInPeriod.size
+
+        val allPaymentsInPeriod = allRawRentals.flatMap { it.getAllPaymentRecords() }
+            .filter { it.tanggal in startMs..endMs }
+
+        val diterimaTunai = allPaymentsInPeriod.filter { it.jenisMetode == "TUNAI" }.sumOf { it.jumlah }
+        val diterimaNonTunai = allPaymentsInPeriod.filter { it.jenisMetode == "NON_TUNAI" }.sumOf { it.jumlah }
+        val totalDiterima = allPaymentsInPeriod.sumOf { it.jumlah }
+
+        ReportExporter.exportLaporanPeriodeIni(
+            context = context,
+            namaToko = storeName,
+            periodType = PeriodType.HARI,
+            periodRangeText = dateStr,
+            omzetKotor = omzetKotor,
+            totalTransaksi = totalTransaksi,
+            sudahDiterima = totalDiterima,
+            sudahDiterimaTunai = diterimaTunai,
+            sudahDiterimaNonTunai = diterimaNonTunai,
+            belumDibayar = belumDibayar,
+            rentals = rentalsInPeriod.sortedByDescending { it.dibuatPada }
+        )
+    }
+
+    fun exportArsipRiwayat(context: Context) {
+        if (allRawRentals.isEmpty()) {
+            Toast.makeText(context, "Belum ada riwayat transaksi sewa untuk diexport.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        ReportExporter.exportArsipRiwayat(
+            context = context,
+            rentalsAllTime = allRawRentals.sortedByDescending { it.tanggalMulai }
         )
     }
 

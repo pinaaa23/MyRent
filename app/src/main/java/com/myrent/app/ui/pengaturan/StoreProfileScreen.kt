@@ -340,7 +340,7 @@ fun StoreProfileScreen(
                             viewModel.resetUiState()
                         },
                         label = { Text("Jam Maksimal Pengembalian (HH.mm)") },
-                        placeholder = { Text("18.30") },
+                        placeholder = { Text("19.00") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         colors = OutlinedTextFieldDefaults.colors(

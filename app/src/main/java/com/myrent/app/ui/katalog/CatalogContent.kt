@@ -54,7 +54,6 @@ import com.myrent.app.R
 import com.myrent.app.data.foto.FotoRepository
 import com.myrent.app.data.items.Item
 import com.myrent.app.data.kategori.Kategori
-import com.myrent.app.ui.screens.formatRupiah
 import com.myrent.app.ui.theme.AccentGold
 import com.myrent.app.ui.theme.DarkSurface
 import com.myrent.app.ui.theme.DarkSurfaceVariant
@@ -66,7 +65,7 @@ import com.myrent.app.ui.theme.TextPrimary
 import com.myrent.app.ui.theme.TextSecondary
 
 /**
- * Komponen reusable Katalog Barang Adaptif & Responsif (Dukungan Multi-Pilih Barang)
+ * Komponen reusable Katalog Barang Adaptif & Responsif dengan Pencarian Nama/Kode & Harga Durasi
  */
 @Composable
 fun CatalogContent(
@@ -82,6 +81,16 @@ fun CatalogContent(
     onItemClick: (Item) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // Filter pencarian berdasarkan Nama atau Kode Barang
+    val filteredByQuery = remember(items, searchQuery) {
+        if (searchQuery.trim().isEmpty()) {
+            items
+        } else {
+            val q = searchQuery.trim().lowercase()
+            items.filter { it.nama.lowercase().contains(q) || it.kode.lowercase().contains(q) }
+        }
+    }
+
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
@@ -95,7 +104,7 @@ fun CatalogContent(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchQueryChanged,
-                placeholder = { Text("Cari nama barang...", color = TextSecondary) },
+                placeholder = { Text("Cari nama atau kode barang...", color = TextSecondary) },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Cari", tint = TextSecondary) },
                 singleLine = true,
                 modifier = Modifier
@@ -150,7 +159,7 @@ fun CatalogContent(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            if (items.isEmpty()) {
+            if (filteredByQuery.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -192,8 +201,8 @@ fun CatalogContent(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(items, key = { it.id }) { item ->
-                        val isAvailable = item.stokTersedia > 0 && item.status != "perbaikan"
+                    items(filteredByQuery, key = { it.id }) { item ->
+                        val isAvailable = item.isAvailable()
                         val isSelected = isSelectMode && selectedItemIds.contains(item.id)
 
                         ReusableItemCard(
@@ -216,7 +225,7 @@ fun CatalogContent(
 }
 
 /**
- * Kartu Item Barang Reusable (Mendukung Tanda Centang untuk Multi-Selection)
+ * Kartu Item Barang Reusable (Menampilkan Nama, Kode, Harga Mulai Durasi, & Stok Opsional)
  */
 @Composable
 fun ReusableItemCard(
@@ -287,14 +296,15 @@ fun ReusableItemCard(
                     }
                 }
 
-                // Badge Status & Stok
+                // Badge Status & Stok Opsional
                 val (badgeBg, badgeText) = when {
-                    item.stokTersedia == 0 -> AccentGold to stringResource(R.string.status_rented)
                     item.status == "perbaikan" -> StatusRed to stringResource(R.string.status_maintenance)
-                    else -> StatusGreen to "Tersedia (${item.stokTersedia})"
+                    item.hitungStok && item.getComputedStokTersedia() == 0 -> AccentGold to stringResource(R.string.status_rented)
+                    item.hitungStok -> StatusGreen to "Tersedia (${item.getComputedStokTersedia()})"
+                    else -> StatusGreen to "Tersedia"
                 }
 
-                val textColor = if (item.stokTersedia == 0) OnAccentGold else Color.White
+                val textColor = if (item.hitungStok && item.getComputedStokTersedia() == 0) OnAccentGold else Color.White
 
                 Box(
                     modifier = Modifier
@@ -314,35 +324,50 @@ fun ReusableItemCard(
             }
 
             Column(modifier = Modifier.padding(12.dp)) {
-                Text(
-                    text = item.nama,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = item.nama,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+
+                    if (item.kode.isNotEmpty()) {
+                        Text(
+                            text = " [${item.kode}]",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = AccentGold
+                        )
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(2.dp))
 
-                val subInfo = buildString {
-                    append(item.kategori)
-                    if (item.ukuran.isNotEmpty()) append(" • ${item.ukuran}")
-                    append(" • Stok: ${item.stokTersedia}/${item.stok}")
-                }
+                val ukStr = if (item.daftarUkuran.isNotEmpty()) " • Uk: ${item.daftarUkuran.joinToString(",")}" else if (item.ukuran.isNotEmpty()) " • ${item.ukuran}" else ""
+                val stokStr = if (item.hitungStok) " • Stok: ${item.getComputedStokTersedia()}/${item.getComputedStokTotal()}" else ""
+                val subInfo = "${item.kategori}$ukStr$stokStr"
 
                 Text(
                     text = subInfo,
                     fontSize = 12.sp,
                     color = TextSecondary,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
-                    text = formatRupiah(item.hargaSewa),
-                    fontSize = 14.sp,
+                    text = item.getHargaStartDisplay(),
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = AccentGold
                 )

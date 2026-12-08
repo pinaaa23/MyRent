@@ -59,7 +59,7 @@ import com.myrent.app.ui.theme.TextPrimary
 import com.myrent.app.ui.theme.TextSecondary
 
 /**
- * Bottom Sheet Detail Transaksi Sewa & Penyatuan Tombol "Dikembalikan" (Pelunasan + Pengembalian)
+ * Bottom Sheet Detail Transaksi Sewa & Penyatuan Tombol "Dikembalikan" (Pelunasan + Pengembalian Mulus)
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,6 +74,7 @@ fun DetailSewaBottomSheet(
     val userDoc by viewModel.userDocState.collectAsState()
     val kasirNama = userDoc.nama.ifEmpty { "Admin MyRent" }
 
+    var currentRental by remember(rental) { mutableStateOf(rental) }
     var showReturnConfirmDialog by remember { mutableStateOf(false) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var showPelunasanScreen by remember { mutableStateOf(false) }
@@ -98,19 +99,20 @@ fun DetailSewaBottomSheet(
         return
     }
 
-    // 2. Tampilkan Layar Full-Screen Pembayaran Pelunasan (dikombinasikan dengan Pengembalian)
+    // 2. Tampilkan Layar Full-Screen Pembayaran Pelunasan
     if (showPelunasanScreen) {
         PembayaranScreen(
-            totalBayar = rental.sisaBayar,
-            namaPenyewa = rental.namaPenyewa,
-            namaBarang = rental.getNamaDisplay(),
-            jumlahUnit = rental.getTotalUnitCount(),
+            totalBayar = currentRental.sisaBayar,
+            namaPenyewa = currentRental.namaPenyewa,
+            namaBarang = currentRental.getNamaDisplay(),
+            jumlahUnit = currentRental.getTotalUnitCount(),
             cabangNama = userDoc.namaToko.ifEmpty { "MYRENT STORE" },
             onBack = { showPelunasanScreen = false },
             onKonfirmasiPembayaran = { metode ->
-                showPelunasanScreen = false
-                viewModel.lunasiPembayaran(rental, metode) { savedRental ->
+                viewModel.lunasiPembayaran(currentRental, metode) { savedRental ->
+                    currentRental = savedRental
                     viewModel.tandaiDikembalikan(savedRental) {
+                        showPelunasanScreen = false
                         updatedRentalForNota = savedRental.copy(status = "selesai")
                     }
                 }
@@ -139,7 +141,7 @@ fun DetailSewaBottomSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = rental.getNamaDisplay(),
+                        text = currentRental.getNamaDisplay(),
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
@@ -147,9 +149,9 @@ fun DetailSewaBottomSheet(
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = buildString {
-                            append("${rental.namaPenyewa} (${rental.noWa})")
-                            if (rental.medsosPenyewa.isNotEmpty()) {
-                                append(" • ${rental.medsosPenyewa}")
+                            append("${currentRental.namaPenyewa} (${currentRental.noWa})")
+                            if (currentRental.medsosPenyewa.isNotEmpty()) {
+                                append(" • ${currentRental.medsosPenyewa}")
                             }
                         },
                         fontSize = 13.sp,
@@ -158,7 +160,8 @@ fun DetailSewaBottomSheet(
                 }
 
                 // Badge Status
-                val (badgeBg, badgeText) = when (rental.status) {
+                val (badgeBg, badgeText) = when (currentRental.status) {
+                    "dipesan" -> Color(0xFF0288D1) to "Dipesan"
                     "selesai" -> Color(0xFF2E7D32) to stringResource(R.string.filter_completed)
                     "terlambat" -> Color(0xFFC62828) to stringResource(R.string.filter_overdue)
                     else -> AccentGold to stringResource(R.string.filter_active)
@@ -174,7 +177,7 @@ fun DetailSewaBottomSheet(
                         text = badgeText,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (rental.status == "berjalan") DarkBackground else Color.White
+                        color = if (currentRental.status == "berjalan") DarkBackground else Color.White
                     )
                 }
             }
@@ -189,13 +192,13 @@ fun DetailSewaBottomSheet(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = "Rincian Barang (${rental.getItemsList().size}):",
+                        text = "Rincian Barang (${currentRental.getItemsList().size}):",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary
                     )
                     Spacer(modifier = Modifier.height(4.dp))
-                    rental.getItemsList().forEachIndexed { idx, rItem ->
+                    currentRental.getItemsList().forEachIndexed { idx, rItem ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -203,12 +206,14 @@ fun DetailSewaBottomSheet(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "${idx + 1}. ${rItem.nama} (${rItem.jumlah} unit)",
+                                text = "${idx + 1}. ${rItem.getFormattedItemLine()}",
                                 fontSize = 13.sp,
-                                color = TextPrimary
+                                color = TextPrimary,
+                                modifier = Modifier.weight(1f)
                             )
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = formatRupiah(rItem.hargaSatuan * rItem.jumlah.toLong() * rental.lamaHari.toLong()),
+                                text = formatRupiah(rItem.hargaSatuan * rItem.jumlah.toLong()),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = AccentGold
@@ -218,35 +223,55 @@ fun DetailSewaBottomSheet(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    DetailRow(label = "Periode Sewa", value = "${formatDate(rental.tanggalMulai)} - ${formatDate(rental.tanggalKembali)} (${rental.lamaHari} Hari)")
+                    DetailRow(label = "Periode Sewa", value = "${formatDate(currentRental.tanggalMulai)} - ${formatDate(currentRental.tanggalKembali)} (Durasi ${currentRental.durasi})")
                     Spacer(modifier = Modifier.height(8.dp))
-                    DetailRow(label = "Total Biaya", value = formatRupiah(rental.hargaTotal))
+                    DetailRow(label = "Total Biaya", value = formatRupiah(currentRental.hargaTotal))
                     Spacer(modifier = Modifier.height(8.dp))
-                    DetailRow(label = "Uang Muka (DP)", value = formatRupiah(rental.dp))
+                    DetailRow(label = "Uang Muka (DP)", value = formatRupiah(currentRental.dp))
                     Spacer(modifier = Modifier.height(8.dp))
                     DetailRow(
                         label = "Sisa Pembayaran",
-                        value = if (rental.sisaBayar == 0L) stringResource(R.string.status_paid) else formatRupiah(rental.sisaBayar),
-                        valueColor = if (rental.sisaBayar == 0L) Color(0xFF6BCB77) else Color(0xFFFF6B6B)
+                        value = if (currentRental.sisaBayar == 0L) stringResource(R.string.status_paid) else formatRupiah(currentRental.sisaBayar),
+                        valueColor = if (currentRental.sisaBayar == 0L) Color(0xFF6BCB77) else Color(0xFFFF6B6B)
                     )
-                    if (rental.medsosPenyewa.isNotEmpty()) {
+                    if (currentRental.medsosPenyewa.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(8.dp))
-                        DetailRow(label = "Media Sosial", value = rental.medsosPenyewa)
+                        DetailRow(label = "Media Sosial", value = currentRental.medsosPenyewa)
                     }
-                    if (rental.catatan.isNotEmpty()) {
+                    if (currentRental.catatan.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(8.dp))
-                        DetailRow(label = "Catatan / Jaminan", value = rental.catatan)
+                        DetailRow(label = "Catatan / Jaminan", value = currentRental.catatan)
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // 1. TOMBOL EMAS UTAMA: "Dikembalikan" (Mengurus Pelunasan jika belum lunas + Pengembalian Barang)
-            if (rental.status == "berjalan") {
+            // 1. TOMBOL EMAS UTAMA
+            if (currentRental.status == "dipesan") {
                 Button(
                     onClick = {
-                        if (rental.sisaBayar > 0L) {
+                        viewModel.mulaiSewa(currentRental) {
+                            currentRental = currentRental.copy(status = "berjalan")
+                            onDismiss()
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = OnAccentGold)
+                ) {
+                    Icon(imageVector = Icons.Filled.CheckCircle, contentDescription = "Ambil Barang", tint = OnAccentGold)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Ambil Barang (Mulai Sewa)", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OnAccentGold)
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+            } else if (currentRental.status == "berjalan") {
+                Button(
+                    onClick = {
+                        if (currentRental.sisaBayar > 0L) {
                             showPelunasanScreen = true
                         } else {
                             showReturnConfirmDialog = true
@@ -273,7 +298,7 @@ fun DetailSewaBottomSheet(
 
             // 2. TOMBOL HIJAU: "Kirim WA Nota"
             Button(
-                onClick = { viewModel.kirimWhatsAppNota(context, rental) },
+                onClick = { viewModel.kirimWhatsAppNota(context, currentRental) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp),
@@ -328,11 +353,13 @@ fun DetailSewaBottomSheet(
         AlertDialog(
             onDismissRequest = { showReturnConfirmDialog = false },
             title = { Text(stringResource(R.string.confirm_return_title), color = TextPrimary, fontWeight = FontWeight.Bold) },
-            text = { Text(stringResource(R.string.confirm_return_msg, rental.getNamaDisplay()), color = TextSecondary) },
+            text = { Text(stringResource(R.string.confirm_return_msg, currentRental.getNamaDisplay()), color = TextSecondary) },
             confirmButton = {
                 TextButton(onClick = {
                     showReturnConfirmDialog = false
-                    viewModel.tandaiDikembalikan(rental, onSuccess = onDismiss)
+                    viewModel.tandaiDikembalikan(currentRental) {
+                        updatedRentalForNota = currentRental.copy(status = "selesai")
+                    }
                 }) {
                     Text("Ya, Dikembalikan", color = AccentGold, fontWeight = FontWeight.Bold)
                 }
@@ -355,7 +382,7 @@ fun DetailSewaBottomSheet(
             confirmButton = {
                 TextButton(onClick = {
                     showDeleteConfirmDialog = false
-                    viewModel.hapusSewa(rental, onSuccess = onDismiss)
+                    viewModel.hapusSewa(currentRental, onSuccess = onDismiss)
                 }) {
                     Text(stringResource(R.string.btn_delete), color = Color(0xFFFF6B6B), fontWeight = FontWeight.Bold)
                 }

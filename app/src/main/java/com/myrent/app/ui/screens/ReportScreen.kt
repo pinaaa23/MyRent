@@ -1,5 +1,8 @@
 package com.myrent.app.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,14 +26,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -41,6 +49,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -60,6 +69,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.myrent.app.R
 import com.myrent.app.data.rentals.Rental
+import com.myrent.app.data.settings.StoreProfileDoc
+import com.myrent.app.data.settings.StoreProfileRepository
 import com.myrent.app.ui.components.AppBackground
 import com.myrent.app.ui.report.PeriodType
 import com.myrent.app.ui.report.ReportBarChart
@@ -75,7 +86,7 @@ import com.myrent.app.ui.theme.TextPrimary
 import com.myrent.app.ui.theme.TextSecondary
 
 /**
- * Layar Laporan Omzet, Statistik Sewa, Grafik Batang, & Kategori dengan Pilihan Periode Export (Harian/Bulanan/Tahunan)
+ * Layar Laporan Omzet & Statistik dengan 1 Tombol Utama "Laporan & Spreadsheet" dan Kalender Kustom
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -84,9 +95,31 @@ fun ReportScreen(
 ) {
     val context = LocalContext.current
     val uiState by reportViewModel.uiState.collectAsState()
+    val userDoc by reportViewModel.userDocState.collectAsState()
     val scrollState = rememberScrollState()
 
+    val storeProfileRepo = remember { StoreProfileRepository() }
+    val storeProfile by storeProfileRepo.getStoreProfileFlow().collectAsState(StoreProfileDoc())
+
+    var showMainOptionsDialog by remember { mutableStateOf(false) }
+    var showExportMainDialog by remember { mutableStateOf(false) }
     var showExportPeriodDialog by remember { mutableStateOf(false) }
+    var showDatePickerDialog by remember { mutableStateOf(false) }
+    var showNoSpreadsheetDialog by remember { mutableStateOf(false) }
+
+    fun openSpreadsheetOrShowDialog() {
+        val url = storeProfile.spreadsheetUrl.trim()
+        if (url.isNotEmpty()) {
+            try {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                context.startActivity(intent)
+            } catch (e: Exception) {
+                Toast.makeText(context, "Gagal membuka tautan Spreadsheet", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            showNoSpreadsheetDialog = true
+        }
+    }
 
     AppBackground {
         Scaffold(
@@ -145,7 +178,7 @@ fun ReportScreen(
                     .verticalScroll(scrollState)
                     .padding(bottom = 80.dp)
             ) {
-                // Header Baris Judul & Tombol Export Excel
+                // Header Baris Judul & 1 Tombol Utama Rapi "Laporan & Spreadsheet"
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -160,24 +193,23 @@ fun ReportScreen(
                         color = TextPrimary
                     )
 
-                    OutlinedButton(
-                        onClick = { showExportPeriodDialog = true },
+                    Button(
+                        onClick = { showMainOptionsDialog = true },
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, GoldBorderColor),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = AccentGold)
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = OnAccentGold)
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.FileDownload,
-                            contentDescription = "Export Excel",
-                            tint = AccentGold,
+                            imageVector = Icons.Filled.TableChart,
+                            contentDescription = "Laporan & Spreadsheet",
+                            tint = OnAccentGold,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Export Excel",
+                            text = "Laporan & Spreadsheet",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = AccentGold
+                            color = OnAccentGold
                         )
                     }
                 }
@@ -298,10 +330,12 @@ fun ReportScreen(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
+                // Kartu Utama Omzet Kotor (Dapat diketuk untuk membuka Google Spreadsheet)
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = 16.dp)
+                        .clickable { openSpreadsheetOrShowDialog() },
                     shape = RoundedCornerShape(20.dp),
                     border = BorderStroke(1.dp, GoldBorderColor),
                     colors = CardDefaults.cardColors(containerColor = DarkSurface)
@@ -312,7 +346,12 @@ fun ReportScreen(
                             .padding(20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text("Omzet Kotor", fontSize = 14.sp, color = TextSecondary)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.TableChart, contentDescription = "Spreadsheet", tint = Color(0xFF2E7D32), modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Omzet Kotor (Ketuk untuk buka Spreadsheet Toko)", fontSize = 13.sp, color = TextSecondary)
+                        }
+
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = formatRupiah(uiState.omzetKotor),
@@ -548,14 +587,147 @@ fun ReportScreen(
         }
     }
 
-    // Dialog Pilihan Periode Export Laporan (Harian / Bulanan / Tahunan)
+    // DIALOG UTAMA: Akses Laporan & Spreadsheet
+    if (showMainOptionsDialog) {
+        AlertDialog(
+            onDismissRequest = { showMainOptionsDialog = false },
+            title = { Text("Akses Laporan & Spreadsheet", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Pilih jenis laporan yang ingin dibuka atau diunduh:", color = TextSecondary, fontSize = 13.sp)
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Button(
+                        onClick = {
+                            showMainOptionsDialog = false
+                            openSpreadsheetOrShowDialog()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32), contentColor = Color.White)
+                    ) {
+                        Icon(imageVector = Icons.Filled.TableChart, contentDescription = "Spreadsheet", modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("1. Buka Google Spreadsheet (Cloud)", fontWeight = FontWeight.Bold)
+                    }
+
+                    Button(
+                        onClick = {
+                            showMainOptionsDialog = false
+                            showExportMainDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceVariant, contentColor = TextPrimary)
+                    ) {
+                        Icon(imageVector = Icons.Filled.FileDownload, contentDescription = "Excel", modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("2. Unduh File Excel (.xlsx)", fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showMainOptionsDialog = false }) {
+                    Text("Batal", color = TextSecondary)
+                }
+            },
+            containerColor = DarkSurface
+        )
+    }
+
+    // DIALOG PEMBERITAHUAN JIKA SPREADSHEET BELUM DIKONFIGURASI OLEH ADMIN
+    if (showNoSpreadsheetDialog) {
+        AlertDialog(
+            onDismissRequest = { showNoSpreadsheetDialog = false },
+            title = { Text("Link Spreadsheet Belum Dikonfigurasi", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "Link Google Spreadsheet resmi untuk toko Anda belum dibuat atau dimasukkan ke database. Silakan hubungi Admin MyRent agar dibuatkan link dan dimasukkan ke database toko Anda.",
+                    color = TextSecondary,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showNoSpreadsheetDialog = false
+                        try {
+                            val adminWa = "6285174457210"
+                            val msg = "Halo Admin MyRent, saya mau minta pembuatan/konfigurasi link Google Spreadsheet resmi untuk toko saya (${userDoc.namaToko}). Terima kasih."
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$adminWa?text=${Uri.encode(msg)}"))
+                            context.startActivity(intent)
+                        } catch (e: Exception) {
+                            Toast.makeText(context, "Gagal membuka WhatsApp Admin", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = OnAccentGold)
+                ) {
+                    Text("Hubungi Admin WA", fontWeight = FontWeight.Bold, color = OnAccentGold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNoSpreadsheetDialog = false }) {
+                    Text("Batal", color = TextSecondary)
+                }
+            },
+            containerColor = DarkSurface
+        )
+    }
+
+    // DIALOG 1: Pilihan Jenis Export (Laporan Periode Ini vs Arsip Riwayat)
+    if (showExportMainDialog) {
+        AlertDialog(
+            onDismissRequest = { showExportMainDialog = false },
+            title = { Text("Unduh File Excel Laporan", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Pilih jenis file Excel (.xlsx) yang ingin diunduh:", color = TextSecondary, fontSize = 13.sp)
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Button(
+                        onClick = {
+                            showExportMainDialog = false
+                            showExportPeriodDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceVariant, contentColor = TextPrimary)
+                    ) {
+                        Text("1. Laporan Periode / Tanggal Spesifik", fontWeight = FontWeight.Bold)
+                    }
+
+                    Button(
+                        onClick = {
+                            showExportMainDialog = false
+                            reportViewModel.exportArsipRiwayat(context)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceVariant, contentColor = TextPrimary)
+                    ) {
+                        Text("2. Arsip Riwayat (Semua Sewa)", fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showExportMainDialog = false }) {
+                    Text("Batal", color = TextSecondary)
+                }
+            },
+            containerColor = DarkSurface
+        )
+    }
+
+    // DIALOG 2: Pilihan Jenis Periode Laporan (Hari Ini, Kemarin, Bulan Ini, Kalender Kustom)
     if (showExportPeriodDialog) {
         AlertDialog(
             onDismissRequest = { showExportPeriodDialog = false },
-            title = { Text("Pilih Periode Export Laporan", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            title = { Text("Pilih Periode Export Excel", color = TextPrimary, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Pilih jenis periode laporan yang ingin diunduh ke folder Download:", color = TextSecondary, fontSize = 13.sp)
+                    Text("Pilih tanggal laporan yang ingin diunduh:", color = TextSecondary, fontSize = 13.sp)
                     Spacer(modifier = Modifier.height(4.dp))
 
                     Button(
@@ -567,7 +739,19 @@ fun ReportScreen(
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = OnAccentGold)
                     ) {
-                        Text("Export Laporan Harian (Hari Ini)", fontWeight = FontWeight.Bold)
+                        Text("Hari Ini (${formatDate(System.currentTimeMillis())})", fontWeight = FontWeight.Bold)
+                    }
+
+                    Button(
+                        onClick = {
+                            showExportPeriodDialog = false
+                            reportViewModel.exportReportForYesterday(context)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceVariant, contentColor = TextPrimary)
+                    ) {
+                        Text("Kemarin", fontWeight = FontWeight.Bold)
                     }
 
                     Button(
@@ -577,21 +761,22 @@ fun ReportScreen(
                         },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = OnAccentGold)
+                        colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceVariant, contentColor = TextPrimary)
                     ) {
-                        Text("Export Laporan Bulanan (Bulan Ini)", fontWeight = FontWeight.Bold)
+                        Text("Bulan Ini", fontWeight = FontWeight.Bold)
                     }
 
-                    Button(
+                    OutlinedButton(
                         onClick = {
                             showExportPeriodDialog = false
-                            reportViewModel.exportReportForPeriod(context, PeriodType.TAHUN)
+                            showDatePickerDialog = true
                         },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = OnAccentGold)
+                        border = BorderStroke(1.dp, GoldBorderColor),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = AccentGold)
                     ) {
-                        Text("Export Laporan Tahunan (Tahun Ini)", fontWeight = FontWeight.Bold)
+                        Text("Pilih Tanggal dari Kalender...", fontWeight = FontWeight.Bold)
                     }
                 }
             },
@@ -603,6 +788,45 @@ fun ReportScreen(
             },
             containerColor = DarkSurface
         )
+    }
+
+    // DIALOG KALENDER KUSTOM: Pilihan Tanggal Bebas
+    if (showDatePickerDialog) {
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = System.currentTimeMillis()
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePickerDialog = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val selectedMs = datePickerState.selectedDateMillis
+                        if (selectedMs != null) {
+                            showDatePickerDialog = false
+                            reportViewModel.exportReportForCustomDate(context, selectedMs)
+                        }
+                    }
+                ) {
+                    Text("Unduh Excel 1 Sheet", color = AccentGold, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePickerDialog = false }) {
+                    Text("Batal", color = TextSecondary)
+                }
+            },
+            colors = DatePickerDefaults.colors(containerColor = DarkSurface)
+        ) {
+            DatePicker(
+                state = datePickerState,
+                colors = DatePickerDefaults.colors(
+                    containerColor = DarkSurface,
+                    selectedDayContainerColor = AccentGold,
+                    selectedDayContentColor = OnAccentGold,
+                    todayDateBorderColor = AccentGold
+                )
+            )
+        }
     }
 
     if (uiState.showAllRentalsDialog) {

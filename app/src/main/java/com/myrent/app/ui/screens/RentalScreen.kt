@@ -26,7 +26,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,6 +45,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -56,8 +60,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.myrent.app.R
-import com.myrent.app.data.items.Item
 import com.myrent.app.data.rentals.Rental
+import com.myrent.app.data.rentals.RentalItem
 import com.myrent.app.ui.components.AppBackground
 import com.myrent.app.ui.katalog.CatalogViewModel
 import com.myrent.app.ui.sewa.DetailSewaBottomSheet
@@ -78,7 +82,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Layar Utama Sewa Barang / Transaksi (Responsif & Adaptif HP/Tablet)
+ * Layar Utama Sewa Barang / Transaksi dengan Tab Filter "Dipesan" & Badge/Tombol Ambil Barang Jelas
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -92,7 +96,8 @@ fun RentalScreen(
 
     var showPilihBarangScreen by remember { mutableStateOf(false) }
     var showSewaBaruBottomSheet by remember { mutableStateOf(false) }
-    var selectedItemsForSewa by remember { mutableStateOf<List<Item>>(emptyList()) }
+    var selectedDurasiForSewa by remember { mutableIntStateOf(1) }
+    var selectedRentalItemsForSewa by remember { mutableStateOf<List<RentalItem>>(emptyList()) }
 
     var selectedRentalForDetail by remember { mutableStateOf<Rental?>(null) }
     var rentalToEdit by remember { mutableStateOf<Rental?>(null) }
@@ -100,15 +105,17 @@ fun RentalScreen(
     val sheetStateForm = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val sheetStateDetail = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    val filterOptions = listOf("Semua", "Berjalan", "Hampir Jatuh Tempo", "Terlambat", "Selesai")
+    val filterOptions = listOf("Semua", "Dipesan", "Berjalan", "Hampir Jatuh Tempo", "Terlambat", "Selesai")
 
     if (showPilihBarangScreen) {
         PilihBarangScreen(
             catalogViewModel = catalogViewModel,
-            initialSelectedItems = selectedItemsForSewa,
+            initialSelectedDurasi = selectedDurasiForSewa,
+            initialSelectedRentalItems = selectedRentalItemsForSewa,
             onBack = { showPilihBarangScreen = false },
-            onBarangDipilih = { itemsList ->
-                selectedItemsForSewa = itemsList
+            onBarangDipilih = { durasi, rentalItemsList ->
+                selectedDurasiForSewa = durasi
+                selectedRentalItemsForSewa = rentalItemsList
                 showPilihBarangScreen = false
                 showSewaBaruBottomSheet = true
             }
@@ -124,7 +131,7 @@ fun RentalScreen(
                 FloatingActionButton(
                     onClick = {
                         rentalToEdit = null
-                        selectedItemsForSewa = emptyList()
+                        selectedRentalItemsForSewa = emptyList()
                         rentalViewModel.resetUiState()
                         showPilihBarangScreen = true
                     },
@@ -261,6 +268,9 @@ fun RentalScreen(
                                     rental = rental,
                                     onClick = {
                                         selectedRentalForDetail = rental
+                                    },
+                                    onMulaiSewaClicked = {
+                                        rentalViewModel.mulaiSewa(rental) {}
                                     }
                                 )
                             }
@@ -275,16 +285,17 @@ fun RentalScreen(
         SewaBaruBottomSheet(
             sheetState = sheetStateForm,
             viewModel = rentalViewModel,
-            selectedItems = selectedItemsForSewa,
+            selectedDurasi = selectedDurasiForSewa,
+            selectedRentalItems = selectedRentalItemsForSewa,
             rentalToEdit = rentalToEdit,
             onChangeItemRequested = { currentList ->
-                selectedItemsForSewa = currentList
+                selectedRentalItemsForSewa = currentList
                 showSewaBaruBottomSheet = false
                 showPilihBarangScreen = true
             },
             onDismiss = {
                 showSewaBaruBottomSheet = false
-                selectedItemsForSewa = emptyList()
+                selectedRentalItemsForSewa = emptyList()
                 rentalToEdit = null
             }
         )
@@ -306,12 +317,13 @@ fun RentalScreen(
 }
 
 /**
- * Kartu Transaksi Sewa di Daftar
+ * Kartu Transaksi Sewa di Daftar dengan Badge Warna & Tombol Aksi "Ambil Barang" yang Jelas
  */
 @Composable
 fun RentalCard(
     rental: Rental,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onMulaiSewaClicked: (() -> Unit)? = null
 ) {
     val todayMs = System.currentTimeMillis()
     val calToday = Calendar.getInstance().apply {
@@ -323,14 +335,14 @@ fun RentalCard(
     }
     val todayStartMs = calToday.timeInMillis
 
-    val isOverdue = rental.status == "berjalan" && rental.tanggalKembali < todayStartMs
+    val isOverdue = (rental.status == "berjalan" || rental.status == "dipesan") && rental.tanggalKembali < todayStartMs
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() },
         shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, GoldBorderColor),
+        border = BorderStroke(1.dp, if (rental.status == "dipesan") Color(0xFF0288D1) else GoldBorderColor),
         colors = CardDefaults.cardColors(containerColor = DarkSurface)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -346,24 +358,26 @@ fun RentalCard(
                     color = TextPrimary
                 )
 
-                val (badgeBg, badgeText) = when {
-                    rental.status == "selesai" -> Color(0xFF2E7D32) to stringResource(R.string.filter_completed)
-                    isOverdue -> StatusRed to "Terlambat"
-                    rental.status == "terlambat" -> StatusRed to stringResource(R.string.filter_overdue)
-                    else -> AccentGold to stringResource(R.string.filter_active)
+                // Badge Status Berwarna Tegas
+                val (badgeBg, badgeText, textColor) = when {
+                    rental.status == "dipesan" -> Triple(Color(0xFF0288D1), "Dipesan", Color.White)
+                    rental.status == "selesai" -> Triple(Color(0xFF2E7D32), stringResource(R.string.filter_completed), Color.White)
+                    isOverdue -> Triple(StatusRed, "Terlambat", Color.White)
+                    rental.status == "terlambat" -> Triple(StatusRed, stringResource(R.string.filter_overdue), Color.White)
+                    else -> Triple(AccentGold, stringResource(R.string.filter_active), OnAccentGold)
                 }
 
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .background(badgeBg)
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
                         text = badgeText,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (rental.status == "berjalan" && !isOverdue) OnAccentGold else Color.White
+                        color = textColor
                     )
                 }
             }
@@ -384,7 +398,7 @@ fun RentalCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "${formatDate(rental.tanggalMulai)} - ${formatDate(rental.tanggalKembali)} (${rental.lamaHari} Hari)",
+                    text = "${formatDate(rental.tanggalMulai)} - ${formatDate(rental.tanggalKembali)} (Durasi ${rental.durasi})",
                     fontSize = 12.sp,
                     color = if (isOverdue) StatusRed else TextSecondary
                 )
@@ -403,6 +417,23 @@ fun RentalCard(
                     fontWeight = FontWeight.Bold,
                     color = paymentColor
                 )
+            }
+
+            // Tombol Aksi Langsung pada Kartu saat Status "Dipesan" (Booking)
+            if (rental.status == "dipesan" && onMulaiSewaClicked != null) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(
+                    onClick = { onMulaiSewaClicked() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(42.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentGold, contentColor = OnAccentGold)
+                ) {
+                    Icon(imageVector = Icons.Filled.CheckCircle, contentDescription = "Ambil Barang", tint = OnAccentGold, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Ambil Barang (Mulai Sewa)", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = OnAccentGold)
+                }
             }
         }
     }

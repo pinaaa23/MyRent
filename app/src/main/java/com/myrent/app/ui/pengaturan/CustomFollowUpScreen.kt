@@ -79,11 +79,26 @@ fun CustomFollowUpScreen(
     val uiState by settingsViewModel.uiState.collectAsState()
     val isLoading = uiState is SettingsUiState.Loading
 
+    fun ensureJamBatasPlaceholder(rawText: String, defaultFallback: String): String {
+        val baseText = rawText.ifEmpty { defaultFallback }
+        if (baseText.contains("{jam_batas}") || baseText.contains("{jamBatas}") || baseText.contains("{jam_maksimal}")) {
+            return baseText
+        }
+        if (baseText.contains("Terima kasih", ignoreCase = true)) {
+            val idx = baseText.indexOf("Terima kasih", ignoreCase = true)
+            val prefix = baseText.substring(0, idx).trimEnd()
+            val suffix = baseText.substring(idx)
+            val periodCheck = if (prefix.endsWith(".")) "" else "."
+            return "$prefix$periodCheck Maksimal pengembalian pada pukul {jam_batas} WIB.\n\n$suffix"
+        }
+        return "$baseText Maksimal pengembalian pada pukul {jam_batas} WIB."
+    }
+
     var tfvH1 by remember(notaConfig) {
-        mutableStateOf(TextFieldValue(notaConfig.templateFollowUpH1.ifEmpty { DefaultStoreConfig.TEMPLATE_H1_DEFAULT }))
+        mutableStateOf(TextFieldValue(ensureJamBatasPlaceholder(notaConfig.templateFollowUpH1, DefaultStoreConfig.TEMPLATE_H1_DEFAULT)))
     }
     var tfvHariH by remember(notaConfig) {
-        mutableStateOf(TextFieldValue(notaConfig.templateFollowUpHariH.ifEmpty { DefaultStoreConfig.TEMPLATE_H_DEFAULT }))
+        mutableStateOf(TextFieldValue(ensureJamBatasPlaceholder(notaConfig.templateFollowUpHariH, DefaultStoreConfig.TEMPLATE_H_DEFAULT)))
     }
     var tfvTelat by remember(notaConfig) {
         mutableStateOf(TextFieldValue(notaConfig.templateFollowUpTelat.ifEmpty { DefaultStoreConfig.TEMPLATE_TELAT_DEFAULT }))
@@ -96,12 +111,14 @@ fun CustomFollowUpScreen(
 
     val namaTokoDisplay = storeProfile.nama.ifEmpty { userDoc.namaToko.ifEmpty { "Kusuma Rent" } }
     val noTelpDisplay = storeProfile.noTelp.ifEmpty { userDoc.noWaToko }
+    val jamBatasDisplay = storeProfile.jamMaksimalPengembalian.ifEmpty { "19.00" }
 
     val availableChips = listOf(
         "{nama_penyewa}" to "Nama Penyewa",
         "{barang}" to "Nama Barang",
         "{tanggal_sewa}" to "Tanggal Sewa",
         "{tanggal_kembali}" to "Tanggal Kembali",
+        "{jam_batas}" to "Jam Max Pengembalian",
         "{hari_telat}" to "Hari Telat (Khusus Telat)",
         "{nama_toko}" to "Nama Toko",
         "{telp_toko}" to "No Telp Toko",
@@ -217,7 +234,6 @@ fun CustomFollowUpScreen(
                 )
             )
 
-            // Warning jika ada variabel tak dikenal
             val unknownH1 = remember(tfvH1.text) { TemplateReplacer.findUnknownVariables(tfvH1.text) }
             if (unknownH1.isNotEmpty()) {
                 Row(modifier = Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -246,7 +262,8 @@ fun CustomFollowUpScreen(
                             tanggalSewa = "09 Nov 2026",
                             tanggal = "10 Nov 2026",
                             toko = namaTokoDisplay,
-                            telpToko = noTelpDisplay
+                            telpToko = noTelpDisplay,
+                            jamBatas = jamBatasDisplay
                         ),
                         fontSize = 12.sp,
                         color = TextPrimary
@@ -307,7 +324,8 @@ fun CustomFollowUpScreen(
                             tanggalSewa = "09 Nov 2026",
                             tanggal = "Hari Ini (10 Nov 2026)",
                             toko = namaTokoDisplay,
-                            telpToko = noTelpDisplay
+                            telpToko = noTelpDisplay,
+                            jamBatas = jamBatasDisplay
                         ),
                         fontSize = 12.sp,
                         color = TextPrimary
@@ -369,6 +387,7 @@ fun CustomFollowUpScreen(
                             tanggal = "09 Nov 2026",
                             toko = namaTokoDisplay,
                             telpToko = noTelpDisplay,
+                            jamBatas = jamBatasDisplay,
                             telat = "2"
                         ),
                         fontSize = 12.sp,

@@ -33,6 +33,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.myrent.app.data.settings.StoreConfigDoc
+import com.myrent.app.data.settings.StoreConfigRepository
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -80,7 +82,8 @@ fun NotaTransaksiDialog(
     val scrollState = rememberScrollState()
 
     val userDoc by viewModel.userDocState.collectAsState()
-    val storeConfigDoc by viewModel.storeConfig.collectAsState()
+    val storeConfigRepo = remember { StoreConfigRepository() }
+    val storeConfigDoc by storeConfigRepo.getStoreConfigFlow().collectAsState(StoreConfigDoc())
 
     val storeProfileRepo = remember { StoreProfileRepository() }
     val storeProfile by storeProfileRepo.getStoreProfileFlow().collectAsState(StoreProfileDoc())
@@ -240,7 +243,7 @@ fun NotaTransaksiDialog(
                     // Periode Peminjaman & Pengembalian
                     ReceiptInfoLine("Tgl Pinjam", ": $tglMulaiStr")
                     ReceiptInfoLine("Tgl Kembali", ": $tglKembaliStr")
-                    ReceiptInfoLine("Lama Sewa", ": ${rental.lamaHari} Hari")
+                    ReceiptInfoLine("Durasi Sewa", ": Durasi ${rental.durasi}")
 
                     ReceiptDivider()
 
@@ -258,26 +261,27 @@ fun NotaTransaksiDialog(
                     Spacer(modifier = Modifier.height(4.dp))
 
                     rental.getItemsList().forEachIndexed { idx, rItem ->
-                        val subtotalItem = rItem.hargaSatuan * rItem.jumlah.toLong() * rental.lamaHari.toLong()
+                        val subtotalItem = rItem.hargaSatuan * rItem.jumlah.toLong()
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(
-                                text = "${idx + 1}. ${rItem.nama}",
-                                fontSize = 13.sp,
+                                text = "${idx + 1}. ${rItem.getFormattedItemLine()}",
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace,
-                                color = Color.Black
+                                color = Color.Black,
+                                modifier = Modifier.weight(1f)
                             )
                         }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(
-                                text = "   ${rItem.jumlah} unit x ${formatRupiah(rItem.hargaSatuan)} x ${rental.lamaHari} hr",
-                                fontSize = 12.sp,
+                                text = "   ${rItem.jumlah} unit x ${formatRupiah(rItem.hargaSatuan)}",
+                                fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace,
                                 color = Color.Black
                             )
                             Text(
                                 text = formatRupiah(subtotalItem),
-                                fontSize = 13.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace,
                                 color = Color.Black

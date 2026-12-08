@@ -89,7 +89,6 @@ class CustomerViewModel(
             launch {
                 rentalRepository.getRentalsFlow().collect { rentals ->
                     _allRentals.value = rentals
-                    customerRepository.migrateCustomersFromRentalsIfEmpty(rentals)
                 }
             }
             launch {
@@ -122,7 +121,7 @@ class CustomerViewModel(
 
         viewModelScope.launch {
             _uiState.value = CustomerUiState.Loading
-            val res = customerRepository.updateCustomer(customer, namaBaru, noWaBaruRaw)
+            val res = customerRepository.upsertCustomer(namaBaru, noWaBaruRaw)
             res.onSuccess {
                 _uiState.value = CustomerUiState.Idle
                 onSuccess()

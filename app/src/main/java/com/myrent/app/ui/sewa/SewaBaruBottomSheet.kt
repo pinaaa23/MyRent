@@ -16,12 +16,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Checkroom
@@ -34,6 +35,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
@@ -45,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,9 +68,12 @@ import androidx.compose.ui.unit.sp
 import com.myrent.app.R
 import com.myrent.app.data.customer.normalizeNoWa
 import com.myrent.app.data.foto.FotoRepository
-import com.myrent.app.data.items.Item
+import com.myrent.app.data.items.ItemRepository
+import com.myrent.app.data.rentals.DurationHelper
 import com.myrent.app.data.rentals.Rental
 import com.myrent.app.data.rentals.RentalItem
+import com.myrent.app.data.settings.StoreProfileDoc
+import com.myrent.app.data.settings.StoreProfileRepository
 import com.myrent.app.ui.screens.formatDate
 import com.myrent.app.ui.screens.formatRupiah
 import com.myrent.app.ui.theme.AccentGold
@@ -78,32 +85,20 @@ import com.myrent.app.ui.theme.StatusRed
 import com.myrent.app.ui.theme.TextPrimary
 import com.myrent.app.ui.theme.TextSecondary
 import java.util.Calendar
-import java.util.concurrent.TimeUnit
-
-fun calculateDays(startMs: Long, endMs: Long): Int {
-    val diff = endMs - startMs
-    val days = TimeUnit.MILLISECONDS.toDays(diff).toInt()
-    return if (days <= 0) 1 else days
-}
-
-data class RentalItemRowState(
-    val item: Item,
-    var jumlah: Int = 1
-)
 
 /**
- * Bottom Sheet Formulir "Sewa Baru" dengan Preservasi Form Isian & Media Sosial Konsumen Wajib
+ * Bottom Sheet Formulir "Sewa Baru" dengan Presisi Tanggal Otomatis & Hitung Ulang Harga per Durasi
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SewaBaruBottomSheet(
     sheetState: SheetState,
     viewModel: RentalViewModel,
-    selectedItems: List<Item> = emptyList(),
-    selectedItem: Item? = selectedItems.firstOrNull(),
+    selectedDurasi: Int = 1,
+    selectedRentalItems: List<RentalItem> = emptyList(),
     rentalToEdit: Rental? = null,
     fotoRepository: FotoRepository = FotoRepository(),
-    onChangeItemRequested: (List<Item>) -> Unit,
+    onChangeItemRequested: (List<RentalItem>) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -114,10 +109,19 @@ fun SewaBaruBottomSheet(
     val customerList by viewModel.customerList.collectAsState()
     val draftForm by viewModel.draftForm.collectAsState()
 
+    val itemRepo = remember { ItemRepository() }
+    val catalogItems by itemRepo.getItemsFlow().collectAsState(initial = emptyList())
+
+    val storeProfileRepo = remember { StoreProfileRepository() }
+    val storeProfile by storeProfileRepo.getStoreProfileFlow().collectAsState(StoreProfileDoc())
+    val jamBatas = storeProfile.jamMaksimalPengembalian.ifEmpty { "18.30" }
+
     val userDoc by viewModel.userDocState.collectAsState()
     val kasirNama = userDoc.nama.ifEmpty { "Admin MyRent" }
 
-    // Membaca dari draftForm jika sedang menambah barang agar isian form tidak hilang
+    // State Durasi (1, 2, atau 3)
+    var durasi by remember(rentalToEdit) { mutableIntStateOf(rentalToEdit?.durasi ?: selectedDurasi) }
+
     var namaPenyewa by remember(rentalToEdit) { mutableStateOf(rentalToEdit?.namaPenyewa ?: draftForm.namaPenyewa) }
     var noWa by remember(rentalToEdit) { mutableStateOf(rentalToEdit?.noWa ?: draftForm.noWa) }
     var medsosPenyewa by remember(rentalToEdit) { mutableStateOf(rentalToEdit?.medsosPenyewa ?: draftForm.medsosPenyewa) }
@@ -125,62 +129,54 @@ fun SewaBaruBottomSheet(
     var showNamaSuggestions by remember { mutableStateOf(false) }
     var showWaSuggestions by remember { mutableStateOf(false) }
 
-    val initialStartMs = rentalToEdit?.tanggalMulai ?: if (draftForm.tglMulaiMs > 0L) draftForm.tglMulaiMs else System.currentTimeMillis()
-    val initialEndMs = rentalToEdit?.tanggalKembali ?: if (draftForm.tglKembaliMs > 0L) draftForm.tglKembaliMs else (System.currentTimeMillis() + 86400000L)
+    // Aturan Tanggal Mulai: Selalu gunakan HARI INI (WIB 00:00) saat membuka form baru
+    val initialStartMs = remember(rentalToEdit) {
+        rentalToEdit?.tanggalMulai ?: DurationHelper.getTodayMsAsiaJakarta()
+    }
 
-    val calStart = remember(rentalToEdit) { Calendar.getInstance().apply { timeInMillis = initialStartMs } }
-    val calEnd = remember(rentalToEdit) { Calendar.getInstance().apply { timeInMillis = initialEndMs } }
+    var tglMulaiMs by remember(rentalToEdit) { mutableStateOf(initialStartMs) }
 
-    var tglMulaiMs by remember(rentalToEdit) { mutableStateOf(calStart.timeInMillis) }
-    var tglKembaliMs by remember(rentalToEdit) { mutableStateOf(calEnd.timeInMillis) }
+    var statusSewa by remember(rentalToEdit, tglMulaiMs) {
+        mutableStateOf(rentalToEdit?.status ?: if (tglMulaiMs > DurationHelper.getTodayMsAsiaJakarta() + (12 * 60 * 60 * 1000L)) "dipesan" else "berjalan")
+    }
 
-    var lamaHari by remember(tglMulaiMs, tglKembaliMs) { mutableStateOf(calculateDays(tglMulaiMs, tglKembaliMs)) }
+    // Tanggal kembali dihitung otomatis murni dari durasi (Durasi 1 = hari yang sama)
+    val tglKembaliMs = remember(tglMulaiMs, durasi) {
+        DurationHelper.tanggalKembaliDariDurasi(tglMulaiMs, durasi)
+    }
+
+    val lamaHariCalendar = remember(durasi) {
+        if (durasi == 1) 1 else durasi
+    }
 
     // Inisialisasi daftar barang yang disewa
-    val rentedItemsList = remember(rentalToEdit) {
-        val list = mutableStateListOf<RentalItemRowState>()
+    val rentedItemsList = remember(rentalToEdit, selectedRentalItems) {
+        val list = mutableStateListOf<RentalItem>()
         if (rentalToEdit != null) {
-            rentalToEdit.getItemsList().forEach { rItem ->
-                list.add(
-                    RentalItemRowState(
-                        item = Item(
-                            id = rItem.itemId,
-                            nama = rItem.nama,
-                            kategori = rItem.kategori,
-                            hargaSewa = rItem.hargaSatuan,
-                            stokTersedia = rItem.jumlah.coerceAtLeast(10),
-                            fotoBase64 = rItem.fotoBase64
-                        ),
-                        jumlah = rItem.jumlah
-                    )
-                )
-            }
-        } else if (selectedItems.isNotEmpty()) {
-            selectedItems.forEach { item ->
-                list.add(RentalItemRowState(item = item, jumlah = 1))
-            }
-        } else if (selectedItem != null) {
-            list.add(RentalItemRowState(item = selectedItem, jumlah = 1))
+            list.addAll(rentalToEdit.getItemsList())
+        } else if (selectedRentalItems.isNotEmpty()) {
+            list.addAll(selectedRentalItems)
         }
         list
     }
 
-    // Sinkronisasi barang terpilih saat pengguna menambah/mengubah barang dari Katalog tanpa menghapus isian form
-    LaunchedEffect(selectedItems) {
-        if (rentalToEdit == null && selectedItems.isNotEmpty()) {
-            val existingQtyMap = rentedItemsList.associate { it.item.id to it.jumlah }
-            rentedItemsList.clear()
-            selectedItems.forEach { item ->
-                val qty = existingQtyMap[item.id] ?: 1
-                rentedItemsList.add(RentalItemRowState(item = item, jumlah = qty))
+    // Hitung ulang harga satuan seluruh barang ketika durasi diganti
+    LaunchedEffect(durasi, catalogItems) {
+        if (!isEditMode && catalogItems.isNotEmpty()) {
+            for (i in rentedItemsList.indices) {
+                val rItem = rentedItemsList[i]
+                val sourceItem = catalogItems.find { it.id == rItem.itemId }
+                if (sourceItem != null) {
+                    val newPrice = DurationHelper.hargaUntukDurasi(sourceItem, durasi, rItem.varian)
+                    rentedItemsList[i] = rItem.copy(hargaSatuan = newPrice)
+                }
             }
         }
     }
 
-    // Hitung otomatis total biaya dari sum(hargaSatuan * jumlah) * lamaHari
-    val calculatedTotal = remember(rentedItemsList.map { it.jumlah }, rentedItemsList.map { it.item.id }, lamaHari) {
-        val sumUnit = rentedItemsList.sumOf { it.item.hargaSewa * it.jumlah.toLong() }
-        sumUnit * lamaHari.toLong()
+    // Hitung otomatis total biaya dari sum(hargaSatuan * jumlah)
+    val calculatedTotal = remember(rentedItemsList.map { it.jumlah }, rentedItemsList.map { it.hargaSatuan }) {
+        rentedItemsList.sumOf { it.hargaSatuan * it.jumlah.toLong() }
     }
 
     var hargaTotalText by remember(calculatedTotal, rentalToEdit) {
@@ -193,7 +189,6 @@ fun SewaBaruBottomSheet(
         }
     }
 
-    // dpText default kosong (tanpa prefilled "0" yang harus dihapus)
     var dpText by remember(rentalToEdit) {
         mutableStateOf(if (rentalToEdit != null && rentalToEdit.dp > 0L) rentalToEdit.dp.toString() else draftForm.dpText)
     }
@@ -208,7 +203,6 @@ fun SewaBaruBottomSheet(
         createdRentalForNota = null
     }
 
-    // Fungsi simpan draft otomatis ke ViewModel
     fun saveFormToDraft() {
         viewModel.updateDraftForm(
             namaPenyewa = namaPenyewa,
@@ -217,14 +211,15 @@ fun SewaBaruBottomSheet(
             tglMulaiMs = tglMulaiMs,
             tglKembaliMs = tglKembaliMs,
             dpText = dpText,
-            catatan = catatan,
-            selectedItems = rentedItemsList.map { it.item }
+            catatan = catatan
         )
     }
 
     val totalLong = hargaTotalText.toLongOrNull() ?: 0L
     val dpLong = dpText.toLongOrNull() ?: 0L
     val sisaLong = if (totalLong > dpLong) totalLong - dpLong else 0L
+
+    val hasUnsetPriceItem = rentedItemsList.any { it.hargaSatuan <= 0L }
 
     val scrollState = rememberScrollState()
 
@@ -265,7 +260,7 @@ fun SewaBaruBottomSheet(
     }
 
     if (showPaymentScreen) {
-        val primaryName = rentedItemsList.firstOrNull()?.item?.nama ?: "Barang Sewa"
+        val primaryName = rentedItemsList.firstOrNull()?.nama ?: "Barang Sewa"
         val displayName = if (rentedItemsList.size > 1) "$primaryName +${rentedItemsList.size - 1} lainnya" else primaryName
         val totalUnits = rentedItemsList.sumOf { it.jumlah }
 
@@ -277,26 +272,15 @@ fun SewaBaruBottomSheet(
             cabangNama = userDoc.namaToko.ifEmpty { "MYRENT STORE" },
             onBack = { showPaymentScreen = false },
             onKonfirmasiPembayaran = { metode ->
-                val rentalItemsToSave = rentedItemsList.map {
-                    RentalItem(
-                        itemId = it.item.id,
-                        nama = it.item.nama,
-                        kategori = it.item.kategori,
-                        hargaSatuan = it.item.hargaSewa,
-                        jumlah = it.jumlah,
-                        fotoBase64 = it.item.fotoBase64
-                    )
-                }
-
                 if (isEditMode) {
                     viewModel.updateSewa(
-                        rental = rentalToEdit!!.copy(items = rentalItemsToSave),
+                        rental = rentalToEdit!!.copy(durasi = durasi, items = rentedItemsList.toList()),
                         namaPenyewa = namaPenyewa,
                         noWa = noWa,
                         medsosPenyewa = medsosPenyewa,
                         tanggalMulai = tglMulaiMs,
                         tanggalKembali = tglKembaliMs,
-                        lamaHari = lamaHari,
+                        lamaHari = lamaHariCalendar,
                         jumlah = totalUnits,
                         hargaTotal = totalLong,
                         dp = dpLong,
@@ -309,22 +293,22 @@ fun SewaBaruBottomSheet(
                         }
                     )
                 } else {
-                    val primaryItem = rentedItemsList.firstOrNull()?.item
-
                     viewModel.prosesPembayaranDanSimpanSewa(
-                        selectedItem = primaryItem,
+                        selectedItem = null,
                         namaPenyewa = namaPenyewa,
                         noWa = noWa,
                         medsosPenyewa = medsosPenyewa,
+                        durasi = durasi,
+                        statusSewa = statusSewa,
                         tanggalMulai = tglMulaiMs,
                         tanggalKembali = tglKembaliMs,
-                        lamaHari = lamaHari,
+                        lamaHari = lamaHariCalendar,
                         jumlah = totalUnits,
                         hargaTotal = totalLong,
                         dp = dpLong,
                         metodePembayaran = metode,
                         catatan = catatan,
-                        rentedItems = rentalItemsToSave,
+                        rentedItems = rentedItemsList.toList(),
                         onSuccess = { savedRental ->
                             showPaymentScreen = false
                             viewModel.clearDraftForm()
@@ -359,7 +343,7 @@ fun SewaBaruBottomSheet(
                 modifier = Modifier.align(Alignment.CenterHorizontally)
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             if (uiState is RentalUiState.Error) {
                 Text(
@@ -371,6 +355,106 @@ fun SewaBaruBottomSheet(
                         .align(Alignment.CenterHorizontally)
                 )
             }
+
+            // CHIP PILIHAN DURASI DI ATAS FORM
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, GoldBorderColor),
+                colors = CardDefaults.cardColors(containerColor = DarkSurfaceVariant)
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        text = "Durasi Sewa Terpilih:",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AccentGold
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(listOf(1, 2, 3, 4, 5, 6)) { d ->
+                            FilterChip(
+                                selected = durasi == d,
+                                onClick = { durasi = d },
+                                label = { Text("Durasi $d") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = AccentGold,
+                                    selectedLabelColor = OnAccentGold,
+                                    containerColor = DarkSurface,
+                                    labelColor = TextSecondary
+                                )
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = DurationHelper.getDeskripsiDurasi(durasi, jamBatas),
+                        fontSize = 11.sp,
+                        color = TextSecondary
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // CHIP PILIHAN STATUS AWAL (Dipesan vs Berjalan)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, GoldBorderColor),
+                colors = CardDefaults.cardColors(containerColor = DarkSurfaceVariant)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Status Transaksi:",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AccentGold
+                        )
+                        Text(
+                            text = if (statusSewa == "dipesan") "Dipesan (Booking / Reservasi)" else "Berjalan (Langsung Ambil)",
+                            fontSize = 11.sp,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = statusSewa == "dipesan",
+                            onClick = { statusSewa = "dipesan" },
+                            label = { Text("Dipesan") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AccentGold,
+                                selectedLabelColor = OnAccentGold,
+                                containerColor = DarkSurface,
+                                labelColor = TextSecondary
+                            )
+                        )
+
+                        FilterChip(
+                            selected = statusSewa == "berjalan",
+                            onClick = { statusSewa = "berjalan" },
+                            label = { Text("Berjalan") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AccentGold,
+                                selectedLabelColor = OnAccentGold,
+                                containerColor = DarkSurface,
+                                labelColor = TextSecondary
+                            )
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
 
             // BAGIAN "Barang yang disewa"
             Row(
@@ -391,7 +475,7 @@ fun SewaBaruBottomSheet(
                             .clip(RoundedCornerShape(6.dp))
                             .clickable {
                                 saveFormToDraft()
-                                onChangeItemRequested(rentedItemsList.map { it.item })
+                                onChangeItemRequested(rentedItemsList.toList())
                             }
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -406,21 +490,21 @@ fun SewaBaruBottomSheet(
             if (rentedItemsList.isEmpty()) {
                 Text("Belum ada barang dipilih", fontSize = 13.sp, color = StatusRed)
             } else {
-                rentedItemsList.forEachIndexed { index, rowState ->
+                rentedItemsList.forEachIndexed { index, rItem ->
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 4.dp),
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, GoldBorderColor),
+                        border = BorderStroke(1.dp, if (rItem.hargaSatuan <= 0L) StatusRed else GoldBorderColor),
                         colors = CardDefaults.cardColors(containerColor = DarkSurfaceVariant)
                     ) {
                         Row(
                             modifier = Modifier.padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val bitmap = remember(rowState.item.fotoBase64) {
-                                if (rowState.item.fotoBase64.isNotEmpty()) fotoRepository.base64ToBitmap(rowState.item.fotoBase64) else null
+                            val bitmap = remember(rItem.fotoBase64) {
+                                if (rItem.fotoBase64.isNotEmpty()) fotoRepository.base64ToBitmap(rItem.fotoBase64) else null
                             }
                             Box(
                                 modifier = Modifier
@@ -430,7 +514,7 @@ fun SewaBaruBottomSheet(
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (bitmap != null) {
-                                    Image(bitmap = bitmap.asImageBitmap(), contentDescription = rowState.item.nama, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    Image(bitmap = bitmap.asImageBitmap(), contentDescription = rItem.nama, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                 } else {
                                     Icon(Icons.Filled.Checkroom, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(24.dp))
                                 }
@@ -439,38 +523,40 @@ fun SewaBaruBottomSheet(
                             Spacer(modifier = Modifier.width(10.dp))
 
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(rowState.item.nama, fontWeight = FontWeight.Bold, color = TextPrimary, fontSize = 14.sp, maxLines = 1)
-                                Text("${formatRupiah(rowState.item.hargaSewa)} / unit", fontSize = 11.sp, color = TextSecondary)
+                                Text(rItem.getFormattedItemLine(), fontWeight = FontWeight.Bold, color = TextPrimary, fontSize = 13.sp, maxLines = 2)
+
+                                if (rItem.hargaSatuan <= 0L) {
+                                    Text("Harga durasi ini belum diatur", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = StatusRed)
+                                } else {
+                                    Text("${formatRupiah(rItem.hargaSatuan)} / unit", fontSize = 11.sp, color = TextSecondary)
+                                }
                             }
 
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(
                                     onClick = {
-                                        if (rowState.jumlah > 1) {
-                                            rentedItemsList[index] = rowState.copy(jumlah = rowState.jumlah - 1)
+                                        if (rItem.jumlah > 1) {
+                                            rentedItemsList[index] = rItem.copy(jumlah = rItem.jumlah - 1)
                                         }
                                     },
-                                    enabled = rowState.jumlah > 1,
+                                    enabled = rItem.jumlah > 1,
                                     modifier = Modifier.size(28.dp)
                                 ) {
-                                    Icon(Icons.Filled.RemoveCircleOutline, contentDescription = "Kurangi", tint = if (rowState.jumlah > 1) AccentGold else TextSecondary)
+                                    Icon(Icons.Filled.RemoveCircleOutline, contentDescription = "Kurangi", tint = if (rItem.jumlah > 1) AccentGold else TextSecondary)
                                 }
 
-                                Text("${rowState.jumlah}", fontWeight = FontWeight.Bold, color = TextPrimary, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 6.dp))
+                                Text("${rItem.jumlah}", fontWeight = FontWeight.Bold, color = TextPrimary, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 6.dp))
 
                                 IconButton(
                                     onClick = {
-                                        if (rowState.jumlah < rowState.item.stokTersedia) {
-                                            rentedItemsList[index] = rowState.copy(jumlah = rowState.jumlah + 1)
-                                        }
+                                        rentedItemsList[index] = rItem.copy(jumlah = rItem.jumlah + 1)
                                     },
-                                    enabled = rowState.jumlah < rowState.item.stokTersedia,
                                     modifier = Modifier.size(28.dp)
                                 ) {
-                                    Icon(Icons.Filled.AddCircleOutline, contentDescription = "Tambah", tint = if (rowState.jumlah < rowState.item.stokTersedia) AccentGold else TextSecondary)
+                                    Icon(Icons.Filled.AddCircleOutline, contentDescription = "Tambah", tint = AccentGold)
                                 }
 
-                                if (rentedItemsList.size > 1 && !isEditMode) {
+                                if (!isEditMode) {
                                     IconButton(
                                         onClick = { rentedItemsList.removeAt(index) },
                                         modifier = Modifier.size(28.dp)
@@ -597,7 +683,7 @@ fun SewaBaruBottomSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Media Sosial Konsumen (IG / TikTok / FB) (Wajib)
+            // Media Sosial Konsumen (IG / TikTok / FB) (Opsional)
             OutlinedTextField(
                 value = medsosPenyewa,
                 onValueChange = { input ->
@@ -605,7 +691,7 @@ fun SewaBaruBottomSheet(
                     saveFormToDraft()
                     viewModel.resetUiState()
                 },
-                label = { Text("Media Sosial Konsumen (IG / TikTok / FB) (Wajib)") },
+                label = { Text("Media Sosial Konsumen (IG / TikTok / FB) (opsional)") },
                 placeholder = { Text("misal: @budi_santoso") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -618,34 +704,20 @@ fun SewaBaruBottomSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Pemilih Tanggal
+            // Pemilih Tanggal Mulai & Kembali (Kembali otomatis murni dari durasi)
             Row(modifier = Modifier.fillMaxWidth()) {
+                val calStartPicker = Calendar.getInstance().apply { timeInMillis = tglMulaiMs }
                 val startDatePicker = DatePickerDialog(
                     context,
                     { _, y, m, d ->
-                        val cal = Calendar.getInstance().apply { set(y, m, d) }
-                        tglMulaiMs = cal.timeInMillis
-                        if (tglKembaliMs <= tglMulaiMs) {
-                            tglKembaliMs = tglMulaiMs + 86400000L
+                        val cal = Calendar.getInstance().apply {
+                            set(y, m, d, 0, 0, 0)
+                            set(Calendar.MILLISECOND, 0)
                         }
-                        lamaHari = calculateDays(tglMulaiMs, tglKembaliMs)
+                        tglMulaiMs = cal.timeInMillis
                         saveFormToDraft()
                     },
-                    calStart.get(Calendar.YEAR), calStart.get(Calendar.MONTH), calStart.get(Calendar.DAY_OF_MONTH)
-                )
-
-                val endDatePicker = DatePickerDialog(
-                    context,
-                    { _, y, m, d ->
-                        val cal = Calendar.getInstance().apply { set(y, m, d) }
-                        val endMs = cal.timeInMillis
-                        if (endMs > tglMulaiMs) {
-                            tglKembaliMs = endMs
-                            lamaHari = calculateDays(tglMulaiMs, tglKembaliMs)
-                            saveFormToDraft()
-                        }
-                    },
-                    calEnd.get(Calendar.YEAR), calEnd.get(Calendar.MONTH), calEnd.get(Calendar.DAY_OF_MONTH)
+                    calStartPicker.get(Calendar.YEAR), calStartPicker.get(Calendar.MONTH), calStartPicker.get(Calendar.DAY_OF_MONTH)
                 )
 
                 OutlinedTextField(
@@ -673,33 +745,30 @@ fun SewaBaruBottomSheet(
                     value = formatDate(tglKembaliMs),
                     onValueChange = {},
                     readOnly = true,
-                    label = { Text(stringResource(R.string.label_end_date)) },
-                    trailingIcon = {
-                        IconButton(onClick = { endDatePicker.show() }) {
-                            Icon(Icons.Filled.CalendarToday, contentDescription = "Tgl Kembali", tint = AccentGold)
-                        }
-                    },
+                    enabled = false,
+                    label = { Text("Tgl Kembali (Otomatis)") },
+                    supportingText = { Text("Otomatis dari durasi", fontSize = 10.sp, color = AccentGold) },
                     modifier = Modifier
                         .weight(1f)
-                        .padding(start = 6.dp)
-                        .clickable { endDatePicker.show() },
+                        .padding(start = 6.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AccentGold, unfocusedBorderColor = DarkSurfaceVariant,
-                        focusedLabelColor = AccentGold, unfocusedLabelColor = TextSecondary,
-                        focusedTextColor = TextPrimary, unfocusedTextColor = TextPrimary
+                        disabledBorderColor = DarkSurfaceVariant,
+                        disabledLabelColor = AccentGold,
+                        disabledTextColor = AccentGold
                     )
                 )
             }
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Durasi Sewa
+            // Total Biaya Sewa (Terhitung Otomatis / Read-Only)
             OutlinedTextField(
-                value = "$lamaHari Hari",
+                value = formatRupiah(calculatedTotal),
                 onValueChange = {},
                 readOnly = true,
                 enabled = false,
-                label = { Text(stringResource(R.string.label_duration)) },
+                label = { Text(stringResource(R.string.label_total_price)) },
+                supportingText = { Text("Terhitung otomatis dari paket durasi barang", fontSize = 10.sp, color = AccentGold) },
                 modifier = Modifier.fillMaxWidth(),
                 colors = OutlinedTextFieldDefaults.colors(
                     disabledBorderColor = DarkSurfaceVariant,
@@ -710,27 +779,7 @@ fun SewaBaruBottomSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Total Biaya Sewa
-            OutlinedTextField(
-                value = hargaTotalText,
-                onValueChange = { input ->
-                    hargaTotalText = input.filter { it.isDigit() }
-                    viewModel.resetUiState()
-                },
-                label = { Text(stringResource(R.string.label_total_price)) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.fillMaxWidth(),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = AccentGold, unfocusedBorderColor = DarkSurfaceVariant,
-                    focusedLabelColor = AccentGold, unfocusedLabelColor = TextSecondary,
-                    focusedTextColor = TextPrimary, unfocusedTextColor = TextPrimary
-                )
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Input Uang Muka / DP (placeholder "0", default kosong)
+            // Input Uang Muka / DP
             OutlinedTextField(
                 value = dpText,
                 onValueChange = { input ->
@@ -792,18 +841,18 @@ fun SewaBaruBottomSheet(
             Button(
                 onClick = {
                     val dpVal = dpText.toLongOrNull() ?: 0L
-                    val totalVal = hargaTotalText.toLongOrNull() ?: 0L
+                    val totalVal = calculatedTotal
 
                     if (rentedItemsList.isEmpty()) {
                         viewModel.setErrorMessage("Daftar barang yang disewa tidak boleh kosong.")
                         return@Button
                     }
-                    if (namaPenyewa.trim().isEmpty() || noWa.trim().isEmpty()) {
-                        viewModel.setErrorMessage("Nama dan Nomor WA penyewa wajib diisi.")
+                    if (hasUnsetPriceItem) {
+                        viewModel.setErrorMessage("Terdapat barang yang harganya belum diatur untuk durasi ini. Silakan hapus barang tersebut atau ganti durasi.")
                         return@Button
                     }
-                    if (medsosPenyewa.trim().isEmpty()) {
-                        viewModel.setErrorMessage("Media sosial konsumen (IG/TikTok/FB) wajib diisi.")
+                    if (namaPenyewa.trim().isEmpty() || noWa.trim().isEmpty()) {
+                        viewModel.setErrorMessage("Nama dan Nomor WA penyewa wajib diisi.")
                         return@Button
                     }
                     if (dpVal < 0L) {
@@ -815,44 +864,25 @@ fun SewaBaruBottomSheet(
                         return@Button
                     }
 
-                    // Cek stok seluruh barang
-                    for (rState in rentedItemsList) {
-                        if (rState.jumlah > rState.item.stokTersedia && !isEditMode) {
-                            viewModel.setErrorMessage("Jumlah barang \"${rState.item.nama}\" (${rState.jumlah}) melebihi stok yang tersedia (${rState.item.stokTersedia}).")
-                            return@Button
-                        }
-                    }
-
-                    val rentalItemsToSave = rentedItemsList.map {
-                        RentalItem(
-                            itemId = it.item.id,
-                            nama = it.item.nama,
-                            kategori = it.item.kategori,
-                            hargaSatuan = it.item.hargaSewa,
-                            jumlah = it.jumlah,
-                            fotoBase64 = it.item.fotoBase64
-                        )
-                    }
-
                     // Jika DP = 0: langsung simpan tanpa masuk ke layar pembayaran/QRIS
                     if (dpVal == 0L && !isEditMode) {
-                        val primaryItem = rentedItemsList.firstOrNull()?.item
                         val totalUnits = rentedItemsList.sumOf { it.jumlah }
 
                         viewModel.prosesPembayaranDanSimpanSewa(
-                            selectedItem = primaryItem,
+                            selectedItem = null,
                             namaPenyewa = namaPenyewa,
                             noWa = noWa,
                             medsosPenyewa = medsosPenyewa,
+                            durasi = durasi,
                             tanggalMulai = tglMulaiMs,
                             tanggalKembali = tglKembaliMs,
-                            lamaHari = lamaHari,
+                            lamaHari = lamaHariCalendar,
                             jumlah = totalUnits,
                             hargaTotal = totalVal,
                             dp = 0L,
                             metodePembayaran = "-",
                             catatan = catatan,
-                            rentedItems = rentalItemsToSave,
+                            rentedItems = rentedItemsList.toList(),
                             onSuccess = { savedRental ->
                                 viewModel.clearDraftForm()
                                 createdRentalForNota = savedRental
@@ -863,7 +893,7 @@ fun SewaBaruBottomSheet(
 
                     showPaymentScreen = true
                 },
-                enabled = !isLoading,
+                enabled = !isLoading && !hasUnsetPriceItem,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp),

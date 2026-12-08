@@ -25,7 +25,7 @@ class TemplateReplacerTest {
             toko = "MyRent"
         )
 
-        assertEquals("Halo Fauzan, kami dari toko MyRent mengingatkan bahwa Kamera Canon EOS 80D (1 unit) dijadwalkan dikembalikan besok, 10 Nov 2026. Terima kasih.", result)
+        assertEquals("Halo Fauzan, kami dari toko MyRent mengingatkan bahwa Kamera Canon EOS 80D (1 unit) dijadwalkan dikembalikan besok, 10 Nov 2026. Maksimal pengembalian pada pukul 19.00 WIB. Terima kasih.", result)
     }
 
     @Test

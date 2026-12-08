@@ -1,15 +1,24 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.myrent.app.AppRevisionTest" tests="9" skipped="0" failures="0" errors="0" timestamp="2026-11-18T17:06:52" hostname="REFINAKUSUMA" time="0.031">
+<testsuite name="com.myrent.app.AppRevisionTest" tests="18" skipped="0" failures="0" errors="0" timestamp="2026-12-08T18:14:45" hostname="REFINAKUSUMA" time="0.052">
   <properties/>
-  <testcase name="testMultiItemRental_DisplayNameAndSubtotal" classname="com.myrent.app.AppRevisionTest" time="0.025"/>
+  <testcase name="testMultiItemRental_DisplayNameAndSubtotal" classname="com.myrent.app.AppRevisionTest" time="0.027"/>
   <testcase name="testMapJenisMetode" classname="com.myrent.app.AppRevisionTest" time="0.002"/>
   <testcase name="testDpExceedsTotal_IsInvalid" classname="com.myrent.app.AppRevisionTest" time="0.0"/>
-  <testcase name="testNegativeDp_IsInvalid" classname="com.myrent.app.AppRevisionTest" time="0.001"/>
+  <testcase name="testHitungStokFalse_AlwaysAvailable" classname="com.myrent.app.AppRevisionTest" time="0.003"/>
+  <testcase name="testDurasi456_PriceFormulas" classname="com.myrent.app.AppRevisionTest" time="0.001"/>
+  <testcase name="testTanggalKembaliDariDurasi_Durasi1_ReturnsSameDay" classname="com.myrent.app.AppRevisionTest" time="0.001"/>
+  <testcase name="testNegativeDp_IsInvalid" classname="com.myrent.app.AppRevisionTest" time="0.0"/>
+  <testcase name="testHitungStokTrue_CalculatesFromStokUkuran" classname="com.myrent.app.AppRevisionTest" time="0.0"/>
   <testcase name="testDpZero_SetsUnpaidStatus" classname="com.myrent.app.AppRevisionTest" time="0.0"/>
   <testcase name="testDpEqualsTotal_SetsPaidStatus" classname="com.myrent.app.AppRevisionTest" time="0.0"/>
-  <testcase name="testMultiItemRental_LegacyCompatibility" classname="com.myrent.app.AppRevisionTest" time="0.001"/>
+  <testcase name="testTanggalKembaliDariDurasi_MonthTransition_And_LeapYear" classname="com.myrent.app.AppRevisionTest" time="0.0"/>
+  <testcase name="testTanggalKembaliDariDurasi_Durasi2_And_Durasi3" classname="com.myrent.app.AppRevisionTest" time="0.0"/>
+  <testcase name="testMultiItemRental_LegacyCompatibility" classname="com.myrent.app.AppRevisionTest" time="0.0"/>
   <testcase name="testLegacyDoubleDpCorrection" classname="com.myrent.app.AppRevisionTest" time="0.001"/>
+  <testcase name="testItemDurationPricing_DisplayStartPrice" classname="com.myrent.app.AppRevisionTest" time="0.014"/>
   <testcase name="testReportSumEquality_TunaiNonTunaiUnspecifiedEqualsTotal" classname="com.myrent.app.AppRevisionTest" time="0.0"/>
+  <testcase name="testLegacyItem_ConvertedToNewFormat" classname="com.myrent.app.AppRevisionTest" time="0.001"/>
+  <testcase name="testTanggalKembaliDariDurasi_Durasi456" classname="com.myrent.app.AppRevisionTest" time="0.0"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

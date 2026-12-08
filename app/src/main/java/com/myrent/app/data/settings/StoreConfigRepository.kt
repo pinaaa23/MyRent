@@ -1,6 +1,7 @@
 package com.myrent.app.data.settings
 
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.channels.awaitClose
@@ -21,8 +22,10 @@ class StoreConfigRepository(
     private val isEmailVerified: Boolean
         get() = auth.currentUser?.isEmailVerified == true
 
-    private fun getConfigDocRef(uid: String = currentUid) =
-        firestore.collection("toko").document(uid.ifEmpty { "global" }).collection("pengaturan").document("nota")
+    private fun getConfigDocRef(uid: String = currentUid): DocumentReference {
+        require(uid.isNotEmpty()) { "UID tidak boleh kosong." }
+        return firestore.collection("toko").document(uid).collection("pengaturan").document("nota")
+    }
 
     /**
      * Aliran data realtime StoreConfigDoc via Flow

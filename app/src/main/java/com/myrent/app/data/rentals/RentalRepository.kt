@@ -1,6 +1,7 @@
 package com.myrent.app.data.rentals
 
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.FirebaseFirestore
 import com.myrent.app.data.customer.CustomerRepository
 import com.myrent.app.data.customer.normalizeNoWa
@@ -10,7 +11,8 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
 
 /**
- * Repository pengelola koleksi "rentals" terisolasi per akun toko (toko/{uid}/rentals) dengan Dukungan Atomic Multi-Item Stock
+ * Repository pengelola koleksi "rentals" terisolasi per akun toko (toko/{uid}/rentals)
+ * Mendukung Status "dipesan" (booking), "berjalan", "selesai", "terlambat"
  */
 class RentalRepository(
     private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
@@ -23,11 +25,15 @@ class RentalRepository(
     private val isEmailVerified: Boolean
         get() = auth.currentUser?.isEmailVerified == true
 
-    private fun getRentalsCollection(uid: String = currentUid) =
-        firestore.collection("toko").document(uid.ifEmpty { "global" }).collection("rentals")
+    private fun getRentalsCollection(uid: String = currentUid): CollectionReference {
+        require(uid.isNotEmpty()) { "UID tidak boleh kosong." }
+        return firestore.collection("toko").document(uid).collection("rentals")
+    }
 
-    private fun getItemsCollection(uid: String = currentUid) =
-        firestore.collection("toko").document(uid.ifEmpty { "global" }).collection("items")
+    private fun getItemsCollection(uid: String = currentUid): CollectionReference {
+        require(uid.isNotEmpty()) { "UID tidak boleh kosong." }
+        return firestore.collection("toko").document(uid).collection("items")
+    }
 
     fun getRentalsFlow(): Flow<List<Rental>> = callbackFlow {
         val uid = currentUid
@@ -52,7 +58,11 @@ class RentalRepository(
                         RentalItem(
                             itemId = iMap["itemId"] as? String ?: "",
                             nama = iMap["nama"] as? String ?: "",
+                            kode = iMap["kode"] as? String ?: "",
                             kategori = iMap["kategori"] as? String ?: "",
+                            ukuran = iMap["ukuran"] as? String ?: "",
+                            varian = iMap["varian"] as? String ?: "saja",
+                            ukuranCelana = iMap["ukuranCelana"] as? String ?: "",
                             hargaSatuan = (iMap["hargaSatuan"] as? Number)?.toLong() ?: 0L,
                             jumlah = (iMap["jumlah"] as? Number)?.toInt() ?: 1,
                             fotoBase64 = iMap["fotoBase64"] as? String ?: ""
@@ -84,6 +94,7 @@ class RentalRepository(
                         namaPenyewa = doc.getString("namaPenyewa") ?: "",
                         noWa = doc.getString("noWa") ?: "",
                         medsosPenyewa = doc.getString("medsosPenyewa") ?: "",
+                        durasi = (doc.getLong("durasi") ?: 1L).toInt(),
                         tanggalMulai = doc.getLong("tanggalMulai") ?: System.currentTimeMillis(),
                         tanggalKembali = doc.getLong("tanggalKembali") ?: System.currentTimeMillis(),
                         lamaHari = (doc.getLong("lamaHari") ?: 1L).toInt(),
@@ -117,7 +128,7 @@ class RentalRepository(
     }
 
     /**
-     * Menyimpan transaksi sewa baru (Multi-Item) dan mengurangi stok semua barang secara atomic
+     * Menyimpan transaksi sewa baru dan mengurangi stok per ukuran secara atomic (jika hitungStok = true)
      */
     suspend fun tambahSewa(rental: Rental, singleItemId: String = ""): Result<Rental> = runCatching {
         val uid = currentUid
@@ -155,7 +166,11 @@ class RentalRepository(
             mapOf(
                 "itemId" to it.itemId,
                 "nama" to it.nama,
+                "kode" to it.kode,
                 "kategori" to it.kategori,
+                "ukuran" to it.ukuran,
+                "varian" to it.varian,
+                "ukuranCelana" to it.ukuranCelana,
                 "hargaSatuan" to it.hargaSatuan,
                 "jumlah" to it.jumlah,
                 "fotoBase64" to it.fotoBase64
@@ -185,6 +200,7 @@ class RentalRepository(
             "namaPenyewa" to rental.namaPenyewa.trim(),
             "noWa" to noWaNorm,
             "medsosPenyewa" to rental.medsosPenyewa.trim(),
+            "durasi" to rental.durasi,
             "tanggalMulai" to rental.tanggalMulai,
             "tanggalKembali" to rental.tanggalKembali,
             "lamaHari" to rental.lamaHari,
@@ -193,7 +209,7 @@ class RentalRepository(
             "dp" to rental.dp,
             "sisaBayar" to rental.sisaBayar,
             "statusPembayaran" to rental.statusPembayaran,
-            "status" to "berjalan",
+            "status" to rental.status,
             "sudahFollowUpH1" to false,
             "sudahFollowUpH" to false,
             "dibuatOleh" to rental.dibuatOleh,
@@ -207,25 +223,38 @@ class RentalRepository(
             "payments" to paymentsMapList
         )
 
-        // Lakukan verifikasi stok & pengurangan stok atomic
+        // Verifikasi & Pengurangan stok per ukuran secara atomic (HANYA untuk hitungStok = true)
         for (rItem in itemList) {
             if (rItem.itemId.isNotEmpty()) {
                 val itemDocRef = itemsCollectionRef.document(rItem.itemId)
                 val itemDoc = itemDocRef.get().await()
                 if (itemDoc.exists()) {
-                    val stokTersediaSaatIni = (itemDoc.getLong("stokTersedia") ?: 1L).toInt()
-                    if (stokTersediaSaatIni < rItem.jumlah) {
-                        error("Stok barang \"${rItem.nama}\" tidak mencukupi (tersisa $stokTersediaSaatIni, dibutuhkan ${rItem.jumlah}).")
-                    }
-                    val stokTersediaBaru = (stokTersediaSaatIni - rItem.jumlah).coerceAtLeast(0)
-                    val statusBaru = if (stokTersediaBaru == 0) "disewa" else "tersedia"
+                    val hitungStok = itemDoc.getBoolean("hitungStok") ?: true
+                    if (hitungStok) {
+                        val uKey = rItem.ukuran.trim().ifEmpty { "-" }
+                        @Suppress("UNCHECKED_CAST")
+                        val rawStokUkuran = itemDoc.get("stokTersediaUkuran") as? Map<String, Number>
+                        val stokMap = rawStokUkuran?.mapValues { it.value.toInt() }?.toMutableMap() ?: mutableMapOf("-" to 1)
 
-                    itemDocRef.update(
-                        mapOf(
-                            "stokTersedia" to stokTersediaBaru,
-                            "status" to statusBaru
-                        )
-                    ).await()
+                        val currentQty = stokMap[uKey] ?: stokMap["-"] ?: 1
+                        if (currentQty < rItem.jumlah) {
+                            error("Stok barang \"${rItem.nama}\" ukuran $uKey tidak mencukupi (tersisa $currentQty, dibutuhkan ${rItem.jumlah}).")
+                        }
+
+                        val newQty = (currentQty - rItem.jumlah).coerceAtLeast(0)
+                        stokMap[uKey] = newQty
+
+                        val newTotalTersedia = stokMap.values.sum()
+                        val statusBaru = if (newTotalTersedia == 0) "disewa" else "tersedia"
+
+                        itemDocRef.update(
+                            mapOf(
+                                "stokTersedia" to newTotalTersedia,
+                                "stokTersediaUkuran" to stokMap,
+                                "status" to statusBaru
+                            )
+                        ).await()
+                    }
                 }
             }
         }
@@ -240,6 +269,18 @@ class RentalRepository(
             namaBarang = rental.getNamaDisplay(),
             payments = initialPayments.map { it.copy(rentalId = docRef.id) }
         )
+    }
+
+    /**
+     * Memulai sewa: Mengubah status dari "dipesan" (booking) menjadi "berjalan"
+     */
+    suspend fun mulaiSewa(rental: Rental): Result<Unit> = runCatching {
+        val uid = currentUid
+        require(uid.isNotEmpty() && isEmailVerified) { "Pengguna belum login atau email belum diverifikasi" }
+
+        getRentalsCollection(uid).document(rental.id).update(
+            mapOf("status" to "berjalan")
+        ).await()
     }
 
     suspend fun updateSewa(rental: Rental): Result<Unit> = runCatching {
@@ -279,7 +320,11 @@ class RentalRepository(
             mapOf(
                 "itemId" to it.itemId,
                 "nama" to it.nama,
+                "kode" to it.kode,
                 "kategori" to it.kategori,
+                "ukuran" to it.ukuran,
+                "varian" to it.varian,
+                "ukuranCelana" to it.ukuranCelana,
                 "hargaSatuan" to it.hargaSatuan,
                 "jumlah" to it.jumlah,
                 "fotoBase64" to it.fotoBase64
@@ -302,6 +347,7 @@ class RentalRepository(
             "namaPenyewa" to rental.namaPenyewa.trim(),
             "noWa" to noWaNorm,
             "medsosPenyewa" to rental.medsosPenyewa.trim(),
+            "durasi" to rental.durasi,
             "tanggalMulai" to rental.tanggalMulai,
             "tanggalKembali" to rental.tanggalKembali,
             "lamaHari" to rental.lamaHari,
@@ -310,6 +356,7 @@ class RentalRepository(
             "dp" to rental.dp,
             "sisaBayar" to rental.sisaBayar,
             "statusPembayaran" to rental.statusPembayaran,
+            "status" to rental.status,
             "catatan" to rental.catatan,
             "invoiceId" to rental.invoiceId,
             "metodePembayaran" to rental.metodePembayaran,
@@ -322,7 +369,7 @@ class RentalRepository(
     }
 
     /**
-     * Tandai sewa dikembalikan: Mengembalikan stok SEMUA barang yang ada di dalam transaksi ini
+     * Tandai sewa dikembalikan: Mengembalikan stok SEMUA barang per ukuran yang ada di dalam transaksi ini
      */
     suspend fun tandaiDikembalikan(rental: Rental): Result<Unit> = runCatching {
         val uid = currentUid
@@ -342,16 +389,32 @@ class RentalRepository(
                 val itemDocRef = itemsCollectionRef.document(rItem.itemId)
                 val itemDoc = itemDocRef.get().await()
                 if (itemDoc.exists()) {
-                    val stokTotal = (itemDoc.getLong("stok") ?: 1L).toInt()
-                    val stokTersediaSaatIni = (itemDoc.getLong("stokTersedia") ?: 0L).toInt()
-                    val stokTersediaBaru = (stokTersediaSaatIni + rItem.jumlah).coerceAtMost(stokTotal)
+                    val hitungStok = itemDoc.getBoolean("hitungStok") ?: true
+                    if (hitungStok) {
+                        val uKey = rItem.ukuran.trim().ifEmpty { "-" }
+                        @Suppress("UNCHECKED_CAST")
+                        val rawStokTersedia = itemDoc.get("stokTersediaUkuran") as? Map<String, Number>
+                        val stokTersediaMap = rawStokTersedia?.mapValues { it.value.toInt() }?.toMutableMap() ?: mutableMapOf("-" to 1)
 
-                    itemDocRef.update(
-                        mapOf(
-                            "stokTersedia" to stokTersediaBaru,
-                            "status" to "tersedia"
-                        )
-                    ).await()
+                        @Suppress("UNCHECKED_CAST")
+                        val rawStokTotal = itemDoc.get("stokUkuran") as? Map<String, Number>
+                        val stokTotalMap = rawStokTotal?.mapValues { it.value.toInt() } ?: mapOf("-" to 1)
+
+                        val maxCap = stokTotalMap[uKey] ?: stokTotalMap["-"] ?: 9999
+                        val currentQty = stokTersediaMap[uKey] ?: 0
+                        val newQty = (currentQty + rItem.jumlah).coerceAtMost(maxCap)
+                        stokTersediaMap[uKey] = newQty
+
+                        val newTotalTersedia = stokTersediaMap.values.sum()
+
+                        itemDocRef.update(
+                            mapOf(
+                                "stokTersedia" to newTotalTersedia,
+                                "stokTersediaUkuran" to stokTersediaMap,
+                                "status" to "tersedia"
+                            )
+                        ).await()
+                    }
                 }
             }
         }
@@ -363,23 +426,39 @@ class RentalRepository(
 
         getRentalsCollection(uid).document(rental.id).delete().await()
 
-        if (rental.status == "berjalan") {
+        if (rental.status == "berjalan" || rental.status == "dipesan") {
             val itemsCollectionRef = getItemsCollection(uid)
             for (rItem in rental.getItemsList()) {
                 if (rItem.itemId.isNotEmpty()) {
                     val itemDocRef = itemsCollectionRef.document(rItem.itemId)
                     val itemDoc = itemDocRef.get().await()
                     if (itemDoc.exists()) {
-                        val stokTotal = (itemDoc.getLong("stok") ?: 1L).toInt()
-                        val stokTersediaSaatIni = (itemDoc.getLong("stokTersedia") ?: 0L).toInt()
-                        val stokTersediaBaru = (stokTersediaSaatIni + rItem.jumlah).coerceAtMost(stokTotal)
+                        val hitungStok = itemDoc.getBoolean("hitungStok") ?: true
+                        if (hitungStok) {
+                            val uKey = rItem.ukuran.trim().ifEmpty { "-" }
+                            @Suppress("UNCHECKED_CAST")
+                            val rawStokTersedia = itemDoc.get("stokTersediaUkuran") as? Map<String, Number>
+                            val stokTersediaMap = rawStokTersedia?.mapValues { it.value.toInt() }?.toMutableMap() ?: mutableMapOf("-" to 1)
 
-                        itemDocRef.update(
-                            mapOf(
-                                "stokTersedia" to stokTersediaBaru,
-                                "status" to "tersedia"
-                            )
-                        ).await()
+                            @Suppress("UNCHECKED_CAST")
+                            val rawStokTotal = itemDoc.get("stokUkuran") as? Map<String, Number>
+                            val stokTotalMap = rawStokTotal?.mapValues { it.value.toInt() } ?: mapOf("-" to 1)
+
+                            val maxCap = stokTotalMap[uKey] ?: stokTotalMap["-"] ?: 9999
+                            val currentQty = stokTersediaMap[uKey] ?: 0
+                            val newQty = (currentQty + rItem.jumlah).coerceAtMost(maxCap)
+                            stokTersediaMap[uKey] = newQty
+
+                            val newTotalTersedia = stokTersediaMap.values.sum()
+
+                            itemDocRef.update(
+                                mapOf(
+                                    "stokTersedia" to newTotalTersedia,
+                                    "stokTersediaUkuran" to stokTersediaMap,
+                                    "status" to "tersedia"
+                                )
+                            ).await()
+                        }
                     }
                 }
             }
